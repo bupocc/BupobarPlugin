@@ -1,9 +1,9 @@
 {
   "id": "pomodoro",
   "name": "番茄钟",
-  "description": "自定义专注时间，暂停、继续与到时提醒",
+  "description": "短休、长休与自定义专注，暂停、继续与到时提醒",
   "author": "BupoBar",
   "metric": "pomodoro",
   "type": "indicator",
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

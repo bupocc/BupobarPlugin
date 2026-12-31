@@ -51,7 +51,7 @@ fn bounds(x: i32, y: i32, width: i32, height: i32) -> Area {
 }
 const WHITE: Color = Color::rgb(0xffffff);
 const BLACK: Color = Color::rgb(0x000000);
-const FRAME: Color = Color::rgb(0x2088ff);
+const FRAME: Color = Color::rgb(0x07bc71);
 
 impl Painter {
     pub fn new(image: &Image) -> Result<Self> {
@@ -116,42 +116,6 @@ impl Painter {
             result.and(end)
         }
     }
-    pub(super) fn thumbnail(&self, image: &Image, area: Area) -> Result<()> {
-        let factor =
-            (area.width as f32 / image.width as f32).min(area.height as f32 / image.height as f32);
-        let width = (image.width as f32 * factor).round().max(1.) as i32;
-        let height = (image.height as f32 * factor).round().max(1.) as i32;
-        let dest = bounds(
-            area.x + (area.width - width) / 2,
-            area.y + (area.height - height) / 2,
-            width,
-            height,
-        );
-        unsafe {
-            let bitmap = self.target.CreateBitmap(
-                D2D_SIZE_U {
-                    width: image.width as u32,
-                    height: image.height as u32,
-                },
-                Some(image.pixels.as_ptr().cast()),
-                image.width as u32 * 4,
-                &D2D1_BITMAP_PROPERTIES {
-                    pixelFormat: self.target.GetPixelFormat(),
-                    dpiX: 96.,
-                    dpiY: 96.,
-                },
-            )?;
-            self.target.DrawBitmap(
-                &bitmap,
-                Some(&rect(dest)),
-                1.,
-                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                None,
-            );
-        }
-        Ok(())
-    }
-
     fn bitmap(&self, src: Area, dst: Area) {
         unsafe {
             self.target.DrawBitmap(
@@ -618,33 +582,41 @@ impl Painter {
     fn toolbar(&self, bar: &Bar, info: &Preview<'_>) -> Result<()> {
         let s = info.scale;
         let px = |v: i32| (v as f32 * s).round() as i32;
-        let palette = dialog_theme::current().palette;
-        let card = palette.surface_card;
+        let card = WHITE;
         let shrink = |a: Area, p: i32| bounds(a.x + p, a.y + p, a.width - 2 * p, a.height - 2 * p);
-        self.rounded(
-            shrink(bar.rect.offset(0, px(3)), -px(2)),
-            11. * s,
-            BLACK,
-            0.16,
-        );
-        self.rounded(bar.rect, 9. * s, palette.window_border(card), 1.);
-        self.rounded(shrink(bar.rect, px(1).max(1)), 8. * s, card, 1.);
+        for box_area in std::iter::once(bar.primary).chain(bar.detail) {
+            self.rounded(
+                shrink(box_area.offset(0, px(2)), -px(1)),
+                9. * s,
+                BLACK,
+                0.16,
+            );
+            self.rounded(box_area, 8. * s, card, 1.);
+        }
         let mut hover = None;
         for &(action, a) in &bar.cells {
             let enabled = action.available(info.editor);
             let hot = a.contains(info.editor.cursor);
             let active = action.active(info.editor) || action == info.color_format;
+            if matches!(action, Action::Undo | Action::Pin | Action::Cancel) {
+                self.line(
+                    (a.x, a.y + px(8)),
+                    (a.x, a.bottom() - px(8)),
+                    s,
+                    Color::rgb(0xe6e8ea),
+                );
+            }
             let primary = matches!(action, Action::Copy | Action::Record);
             let c = if primary {
-                self.rounded(shrink(a, px(1)), 6. * s, palette.accent, 1.);
-                palette.on_accent
+                self.rounded(shrink(a, px(1)), 6. * s, FRAME, 1.);
+                WHITE
             } else if !enabled {
-                palette.on_surface_dim
+                Color::rgb(0xc4c9cb)
             } else if active || hot {
-                self.rounded(shrink(a, px(1)), 6. * s, palette.accent_container, 1.);
-                palette.on_accent_container
+                self.rounded(shrink(a, px(1)), 6. * s, Color::rgb(0xe1f7ed), 1.);
+                Color::rgb(0x009857)
             } else {
-                palette.on_surface
+                Color::rgb(0x263238)
             };
             let (glyph, label) = action.label();
             if hot && !glyph.is_empty() {
@@ -652,8 +624,7 @@ impl Painter {
                     Action::Undo => "撤销  Ctrl+Z",
                     Action::Redo => "重做  Ctrl+Y",
                     Action::Copy => "复制截图  Enter",
-                    Action::Save => "保存 PNG  Ctrl+S",
-                    Action::Stash => "暂存到插件  Ctrl+D",
+                    Action::Save => "保存图片  Ctrl+S",
                     Action::Pin => "贴到屏幕  Ctrl+P",
                     Action::Cancel => "取消  Esc",
                     Action::Monitor => "当前屏幕  Ctrl+M",
@@ -667,15 +638,29 @@ impl Painter {
                 hover = Some((a, hint));
             }
             match action {
+                Action::Pick(Tool::Move) => {
+                    let (x, y) = a.center();
+                    for (dx, dy) in [(0, 1), (1, 0), (-1, 0), (0, -1)] {
+                        let tip = (x + dx * px(8), y + dy * px(8));
+                        self.line((x, y), tip, 1.35 * s, c);
+                        for sign in [-1, 1] {
+                            self.line(
+                                tip,
+                                (
+                                    x + px(dx * 5 + dy * sign * 3),
+                                    y + px(dy * 5 + dx * sign * 3),
+                                ),
+                                1.25 * s,
+                                c,
+                            );
+                        }
+                    }
+                }
                 Action::Swatch(i) => {
                     self.dot(
                         a.center(),
                         10. * s,
-                        if active {
-                            palette.accent
-                        } else {
-                            palette.window_border(card)
-                        },
+                        if active { FRAME } else { Color::rgb(0xdce0e3) },
                     );
                     self.dot(a.center(), 9. * s, card);
                     self.dot(a.center(), 8. * s, Color::rgb(COLORS[i]));
@@ -686,7 +671,7 @@ impl Painter {
                     self.text(
                         glyph,
                         a,
-                        if symbol { 18. * s } else { 12. * s },
+                        if symbol { 16. * s } else { 12. * s },
                         c,
                         symbol,
                         false,
@@ -731,14 +716,17 @@ impl Painter {
                     self.outline(area, 2. * s, FRAME);
                     if ed.selected.is_some() && ed.drawing().is_none() {
                         for (p, _) in area.handles() {
-                            self.dot(p, 4.5 * s, FRAME);
-                            self.dot(p, 3. * s, WHITE);
+                            self.dot(p, 4.5 * s, WHITE);
+                            self.dot(p, 3. * s, FRAME);
                         }
                     }
                     let size = if info.mode == Selection::Record && area.even().valid() {
                         format!("{} × {}", area.even().width, area.even().height)
                     } else {
-                        format!("{} × {}", area.width, area.height)
+                        format!(
+                            "X {}   Y {}     {} × {}",
+                            area.x, area.y, area.width, area.height
+                        )
                     };
                     let top = if area.y >= info.monitor.y + px(35) {
                         area.y - px(34)
@@ -746,7 +734,7 @@ impl Painter {
                         area.y + px(9)
                     };
                     self.chip(
-                        bounds(area.x, top, px(110), px(26)).fit(info.monitor),
+                        bounds(area.x, top, px(234), px(26)).fit(info.monitor),
                         &size,
                         s,
                     )?;

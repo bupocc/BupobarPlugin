@@ -33,7 +33,6 @@ enum Selection {
 }
 enum Request {
     Error(String),
-    Plugin(screenshot::Command),
     Screenshot(HWND, Action),
     Color(String),
     PinOutput(HWND, Action),
@@ -56,7 +55,6 @@ fn tick(host: HWND) {
     for request in requests {
         let result = match request {
             Request::Error(e) => Err(e),
-            Request::Plugin(command) => screenshot::run(command),
             Request::Screenshot(hwnd, action) => selection::output(hwnd, action),
             Request::EditPin(hwnd) => pin::edit(hwnd),
             Request::PinOutput(hwnd, action) => pin::output(hwnd, action),
@@ -83,9 +81,16 @@ fn report_error(e: &str) {
     }
 }
 fn shutdown() {
-    screenshot::configure(false, false);
-    let window = TOOLS.with(|slot| slot.borrow().screenshot.window);
-    if let Some(hwnd) = window {
+    let windows = TOOLS.with(|s| {
+        let s = s.borrow();
+        s.screenshot
+            .pins
+            .iter()
+            .copied()
+            .chain(s.selection)
+            .collect::<Vec<_>>()
+    });
+    for hwnd in windows {
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
@@ -163,19 +168,12 @@ fn main() -> windows::core::Result<()> {
             if msg.hwnd.is_invalid() && msg.message == WM_APP {
                 if let Ok(cmd) = rx.try_recv() {
                     match cmd.as_str() {
-                        "capture" => {
-                            if let Err(e) = screenshot::start(None) {
-                                report_error(&e)
-                            }
-                        }
-                        "panel" => {
-                            if let Err(e) = screenshot::panel() {
+                        "capture" | "panel" => {
+                            if let Err(e) = selection::open(Selection::Screenshot, None) {
                                 report_error(&e)
                             }
                         }
                         line if line.starts_with("options ") => capture::configure(&line[8..]),
-                        "history on" => screenshot::configure(true, true),
-                        "history off" => screenshot::configure(true, false),
                         "ping" => println!("screenshot ready"),
                         _ => (),
                     }

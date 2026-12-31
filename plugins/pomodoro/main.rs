@@ -26,6 +26,10 @@ impl Timer {
             self.started = (!self.remaining.is_zero()).then_some(now);
         }
         match cmd {
+            "short" | "long" => {
+                *self = Self::new(if cmd == "short" { 5 } else { 15 });
+                self.started = Some(now);
+            }
             "toggle" if self.started.is_some() => self.started = None,
             "toggle" => {
                 if self.remaining.is_zero() {
@@ -99,4 +103,14 @@ fn pause_resume_complete_and_reset() {
     assert_eq!(t.state(), (60, true));
     t.update(at(151), "reset");
     assert_eq!(t.state(), (60, false));
+}
+
+#[test]
+fn presets_start_new_intervals() {
+    let mut t = Timer::new(42);
+    let now = Instant::now();
+    t.update(now, "short");
+    assert_eq!(t.state(), (300, true));
+    t.update(now, "long");
+    assert_eq!(t.state(), (900, true));
 }

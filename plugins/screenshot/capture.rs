@@ -363,19 +363,6 @@ fn encode_png(path: &Path, image: &Image) -> Result<()> {
     }
 }
 
-pub(super) fn png_stream(image: &Image) -> Result<IStream> {
-    unsafe {
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
-                .map_err(failure)?;
-        let stream =
-            StructuredStorage::CreateStreamOnHGlobal(HGLOBAL::default(), true).map_err(failure)?;
-        write_image(&factory, &stream, image, false)?;
-        stream.Seek(0, STREAM_SEEK_SET, None).map_err(failure)?;
-        Ok(stream)
-    }
-}
-
 fn write_image(
     factory: &IWICImagingFactory,
     stream: &IStream,

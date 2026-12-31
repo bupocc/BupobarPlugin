@@ -294,9 +294,6 @@ fn show(context: SelectionWindow) -> Result<HWND> {
         Ok(hwnd)
     }
 }
-pub(super) fn is_screenshot(hwnd: HWND) -> bool {
-    live(hwnd).is_some_and(|p| unsafe { (*p).mode == Selection::Screenshot })
-}
 fn live(hwnd: HWND) -> Option<*mut SelectionWindow> {
     if !TOOLS.with(|s| s.borrow().selection == Some(hwnd)) {
         return None;
@@ -488,7 +485,7 @@ impl SelectionWindow {
                     self.editor.selected = Some(area);
                 }
             }
-            Record | Copy | Save | Pin | Stash => {
+            Record | Copy | Save | Pin => {
                 if self.mode == Selection::Color {
                     let (x, y) = self.editor.cursor;
                     if let Some(color) = self.image.color(x, y) {
@@ -593,7 +590,6 @@ impl SelectionWindow {
             0x4d if ctrl => Monitor,
             0x4c if ctrl => Last,
             _ if self.mode == Selection::Record => return Effect::None,
-            0x44 if ctrl => Stash,
             0x53 if ctrl => Save,
             0x50 if ctrl => Pin,
             0x5a if ctrl && shift => Redo,
@@ -690,13 +686,17 @@ pub(super) fn output(hwnd: HWND, action: Action) -> Result<()> {
                 Action::Pin => {
                     pin::from_editor(area, image.clone(), &ctx.image, &ctx.editor, ctx.pin)?
                 }
-                Action::Stash => {}
                 _ => return Err("无效的截图操作".into()),
+            }
+            #[cfg(not(test))]
+            if matches!(action, Action::Save | Action::Pin)
+                && let Err(e) = capture::copy_image(hwnd, &image)
+            {
+                queue(Request::Error(format!("图片已输出，复制失败：{e}")));
             }
             if ctx.pin.is_some() && action != Action::Pin {
                 pin::from_editor(area, image.clone(), &ctx.image, &ctx.editor, ctx.pin)?;
             }
-            screenshot::remember(area, image, action == Action::Stash)?;
             Ok(true)
         });
     if let Some(p) = live(hwnd) {
@@ -709,9 +709,6 @@ pub(super) fn output(hwnd: HWND, action: Action) -> Result<()> {
                     TOOLS.with(|s| s.borrow_mut().last_area = Some(area));
                 }
                 close(hwnd);
-                if action == Action::Stash {
-                    screenshot::panel()?;
-                }
             }
             Ok(false) => invalidate(hwnd),
             Err(e) => report(hwnd, format!("输出失败，请重试：{e}")),

@@ -12,6 +12,7 @@ struct Pin {
     busy: bool,
 }
 
+#[cfg(test)]
 pub(super) fn open(area: Area, image: impl Into<Rc<Image>>) -> Result<()> {
     create(area, image.into(), None)
 }

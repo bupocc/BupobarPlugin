@@ -4,13 +4,13 @@
     {
       "id": "screenshot",
       "name": "区域截图",
-      "description": "截取区域、标注、贴图和暂存",
+      "description": "截取区域、标注、贴图和复制到剪贴板",
       "author": "BupoBar",
       "metric": "screenshot",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "type": "screenshot",
-      "sha256": "5b22b7a424df43b634b4c4d1845d97d1098a4ff879184d9c417c921920cd1094",
-      "size": 475648
+      "sha256": "9e3ebd3cdb03eb9521a4b442d563ddfb79ab1df8e0c273c31ccab9f7a6ee042a",
+      "size": 416768
     },
     {
       "id": "weather",
@@ -59,13 +59,35 @@
     {
       "id": "pomodoro",
       "name": "番茄钟",
-      "description": "自定义专注时间，暂停、继续与到时提醒",
+      "description": "短休、长休与自定义专注，暂停、继续与到时提醒",
       "author": "BupoBar",
       "metric": "pomodoro",
       "type": "indicator",
-      "version": "1.0.0",
-      "sha256": "d7493892d978932e9e02ee851fc8cf50896c1d861c72ce12f27667035695216b",
+      "version": "1.1.0",
+      "sha256": "1e6a3565f570184473e4f9b6d159657b363ac2b35ca3efa9a149a3db9a1a10b6",
       "size": 213504
+    },
+    {
+      "id": "clipboard",
+      "name": "剪贴板",
+      "description": "搜索、收藏和复制 Windows 历史中的文本、代码与图片",
+      "author": "BupoBar",
+      "metric": "clipboard",
+      "type": "indicator",
+      "version": "1.0.0",
+      "sha256": "f67afad7ac4f263e1d48d00057e2c475b9b9289ad5ad107a947046eab15112f0",
+      "size": 397312
+    },
+    {
+      "id": "player",
+      "name": "播放器",
+      "description": "查看封面和歌词，切歌、播放与暂停",
+      "author": "BupoBar",
+      "metric": "player",
+      "type": "indicator",
+      "version": "1.0.0",
+      "sha256": "2a8e8379949c469fe36123b6ebbfe95234a71428d38e3715ed04181ff36064e8",
+      "size": 154112
     }
   ]
 }

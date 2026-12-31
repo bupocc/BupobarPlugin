@@ -1,0 +1,9 @@
+{
+  "id": "player",
+  "name": "播放器",
+  "description": "查看封面和歌词，切歌、播放与暂停",
+  "author": "BupoBar",
+  "metric": "player",
+  "type": "indicator",
+  "version": "1.0.0"
+}

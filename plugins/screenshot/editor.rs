@@ -373,7 +373,6 @@ pub(super) enum Action {
     Monitor,
     All,
     Last,
-    Stash,
     Pin,
     Save,
     Copy,
@@ -402,7 +401,7 @@ impl Action {
             _ => false,
         }
     }
-    // Tabler Icons 3.54, from the app's existing font collection.
+    // Windows Segoe MDL2 Assets.
     pub fn label(self) -> (&'static str, &'static str) {
         use Action::*;
         match self {
@@ -419,10 +418,9 @@ impl Action {
             Undo => ("\u{e7a7}", "撤销"),
             Redo => ("\u{e7a6}", "重做"),
             Reset => ("\u{e72c}", "重新选区"),
-            Stash => ("\u{e8b7}", "暂存截图"),
             Pin => ("\u{e718}", "贴到屏幕"),
             Save => ("\u{e74e}", "保存图片"),
-            Copy => ("\u{e8c8}", "复制截图"),
+            Copy => ("\u{e73e}", "复制截图"),
             Cancel => ("\u{e711}", "取消"),
             All => ("\u{e7f4}", "全部屏幕"),
             Monitor => ("\u{e7f8}", "当前屏幕"),
@@ -439,6 +437,8 @@ impl Action {
 
 pub(super) struct Bar {
     pub rect: Area,
+    pub primary: Area,
+    pub detail: Option<Area>,
     pub cells: Vec<(Action, Area)>,
 }
 impl Bar {
@@ -461,7 +461,7 @@ impl Bar {
         use Action::*;
         let mut items = Vec::new();
         let mut options = Vec::new();
-        let mut cell = 34;
+        let mut cell = 32;
         if mode == Selection::Color {
             items.extend([Hex, Rgb, Both, Cancel]);
             cell = 50;
@@ -489,7 +489,7 @@ impl Bar {
                 ]
                 .map(Pick),
             );
-            items.extend([Undo, Redo, Reset, Stash, Pin, Save, Cancel, Copy]);
+            items.extend([Undo, Redo, Reset, Pin, Save, Cancel, Copy]);
             if editor.tool.has_color() {
                 options.extend((0..COLORS.len()).map(Swatch));
             }
@@ -514,7 +514,13 @@ impl Bar {
         } else {
             option_cols * option_cell
         }) + pad * 2;
-        let height = rows * cell + option_rows * option_cell + pad * 2;
+        let main_h = rows * cell + pad * 2;
+        let sub_h = if options.is_empty() {
+            0
+        } else {
+            option_rows * option_cell + pad * 2 + px(6)
+        };
+        let height = main_h + sub_h;
         let (x, y) = if let Some(area) = editor.selected {
             let y = if area.bottom() + gap + height <= monitor.bottom() {
                 area.bottom() + gap
@@ -537,7 +543,7 @@ impl Bar {
         let mut cells = vec![];
         for (actions, count, size, top) in [
             (items, columns, cell, pad),
-            (options, option_cols, option_cell, pad + rows * cell),
+            (options, option_cols, option_cell, main_h + px(6) + pad),
         ] {
             let left = rect.x + (width - count * size) / 2;
             for (i, action) in actions.into_iter().enumerate() {
@@ -554,6 +560,22 @@ impl Bar {
                 ));
             }
         }
-        Some(Self { rect, cells })
+        let primary = Area {
+            height: main_h,
+            ..rect
+        };
+        let w = option_cols * option_cell + pad * 2;
+        let detail = (sub_h > 0).then_some(Area {
+            x: rect.x + (width - w) / 2,
+            y: rect.y + main_h + px(6),
+            width: w,
+            height: sub_h - px(6),
+        });
+        Some(Self {
+            rect,
+            primary,
+            detail,
+            cells,
+        })
     }
 }

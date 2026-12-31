@@ -29,7 +29,6 @@ pub struct Monitor {
     #[cfg(test)]
     pub primary: bool,
     pub bounds: Bounds,
-    pub work: Bounds,
     pub dpi: u32,
 }
 unsafe extern "system" fn collect(h: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
@@ -45,7 +44,6 @@ unsafe extern "system" fn collect(h: HMONITOR, _: HDC, _: *mut RECT, data: LPARA
                 #[cfg(test)]
                 primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
                 bounds: info.rcMonitor.into(),
-                work: info.rcWork.into(),
                 dpi: x,
             });
         }
@@ -63,13 +61,4 @@ pub fn all() -> Vec<Monitor> {
         );
     }
     screens
-}
-pub fn nearest(screens: &[Monitor], x: i32, y: i32) -> usize {
-    screens
-        .iter()
-        .position(|m| {
-            let r = m.bounds;
-            x >= r.left && x < r.right && y >= r.top && y < r.bottom
-        })
-        .unwrap_or(0)
 }

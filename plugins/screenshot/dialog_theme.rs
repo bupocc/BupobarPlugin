@@ -29,49 +29,13 @@ pub struct Theme {
     pub palette: Palette,
 }
 pub struct Palette {
-    pub surface: Color,
-    pub surface_card: Color,
-    pub surface_card_alt: Color,
     pub accent: Color,
-    pub on_accent: Color,
-    pub accent_container: Color,
-    pub on_accent_container: Color,
-    pub on_surface: Color,
-    pub on_surface_dim: Color,
-    pub on_surface_muted: Color,
-    pub danger_soft: Color,
-    pub danger: Color,
-    border: Color,
-}
-impl Palette {
-    pub fn window_border(&self, _: Color) -> Color {
-        self.border
-    }
 }
 pub fn current() -> Theme {
-    let values = crate::capture::option("theme");
-    let mut i = 0;
-    let mut c = |fallback| {
-        let rgb = serde_json::from_value::<[u8; 3]>(values[i].clone()).ok();
-        i += 1;
-        rgb.map_or_else(|| Color::rgb(fallback), |[r, g, b]| Color { r, g, b })
-    };
+    let accent = serde_json::from_value::<[u8; 3]>(crate::capture::option("theme")[3].clone())
+        .map_or(Color::rgb(0x07bc71), |[r, g, b]| Color { r, g, b });
     Theme {
         scale: (crate::capture::option("scale").as_f64().unwrap_or(1.) as f32).clamp(0.5, 3.),
-        palette: Palette {
-            surface: c(0xf8f9fc),
-            surface_card: c(0xffffff),
-            surface_card_alt: c(0xe9edf5),
-            accent: c(0x155bc1),
-            on_accent: c(0xffffff),
-            accent_container: c(0xd8e7ff),
-            on_accent_container: c(0x0f4189),
-            on_surface: c(0x162434),
-            on_surface_dim: c(0x8792a3),
-            on_surface_muted: c(0x506078),
-            danger_soft: c(0xffe3e4),
-            danger: c(0xa11b2b),
-            border: c(0xd1d7e1),
-        },
+        palette: Palette { accent },
     }
 }

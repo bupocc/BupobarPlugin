@@ -1,0 +1,9 @@
+{
+  "id": "clipboard",
+  "name": "剪贴板",
+  "description": "搜索、收藏和复制 Windows 历史中的文本、代码与图片",
+  "author": "BupoBar",
+  "metric": "clipboard",
+  "type": "indicator",
+  "version": "1.0.0"
+}

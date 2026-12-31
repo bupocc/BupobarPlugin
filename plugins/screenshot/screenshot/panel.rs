@@ -14,13 +14,22 @@ impl Plugin {
         if !self.enabled {
             return controls;
         }
-        controls.push((New, r(386, 10, 38, 38), "新截图"));
+        controls.push((New, r(248, 11, 36, 36), "新截图"));
+        controls.push((
+            Fold,
+            r(292, 0, 44, 44),
+            if self.fixed {
+                "取消固定"
+            } else {
+                "固定面板"
+            },
+        ));
         if self.items.is_empty() {
             return controls;
         }
-        controls.push((Preview, r(16, 56, 408, 186), ""));
+        controls.push((Preview, r(16, 62, 304, 174), ""));
         for index in 0..self.items.len() {
-            controls.push((Select(index), r(16 + 52 * index as i32, 278, 44, 40), ""));
+            controls.push((Select(index), r(16 + 38 * index as i32, 280, 36, 35), ""));
         }
         for (i, (cmd, label)) in [
             (Copy, "复制"),
@@ -32,11 +41,11 @@ impl Plugin {
         .into_iter()
         .enumerate()
         {
-            controls.push((cmd, r(24 + i as i32 * 79, 336, 76, 36), label));
+            controls.push((cmd, r(22 + i as i32 * 60, 330, 52, 38), label));
         }
         controls.push((
             Clear,
-            r(354, 382, 70, 30),
+            r(268, 383, 50, 34),
             if self.clear_pending {
                 "确认清空"
             } else {
@@ -73,71 +82,119 @@ impl Plugin {
             p.rounded(inner(client, 1), 13. * s, background, 1.);
             p.text(
                 "截图暂存",
-                r(18, 16, 120, 34),
-                18. * s,
+                r(20, 16, 126, 34),
+                17. * s,
                 pal.on_surface,
                 false,
                 true,
             )?;
             text(
                 &format!("{} / {}", self.items.len(), LIMIT),
-                r(102, 13, 64, 32),
-                13.,
+                r(102, 14, 62, 32),
+                12.,
                 pal.on_surface_muted,
             )?;
-            let preview = r(16, 56, 408, 186);
-            p.rounded(r(16, 56, 408, 218), 16. * s, pal.surface_card_alt, 1.);
-            if !self.items.is_empty() {
-                p.rounded(r(16, 328, 408, 52), 12. * s, pal.surface_card, 1.);
-            }
+            let preview = r(16, 62, 304, 174);
+            p.rounded(r(16, 62, 304, 208), 14. * s, pal.surface_card_alt, 1.);
             if let Some(entry) = self.current() {
-                p.thumbnail(&entry.preview, inner(preview, 6))?;
-                let meta = format!(
-                    "{} × {}     ·     {}",
-                    entry.image.width, entry.image.height, entry.time
-                );
-                p.text(
-                    &meta,
-                    r(28, 244, 246, 24),
-                    12. * s,
+                p.thumbnail(&entry.preview, inner(preview, 7))?;
+                text(
+                    &format!(
+                        "{} × {}    ·    {}",
+                        entry.image.width, entry.image.height, entry.time
+                    ),
+                    r(16, 237, 304, 26),
+                    12.,
                     pal.on_surface_muted,
-                    false,
-                    true,
                 )?;
-                text("拖出 PNG", r(321, 245, 103, 26), 12., pal.on_surface_muted)?;
-                let note = format!("第 {} 张，共 {} 张", self.selected + 1, self.items.len());
+                p.fill(r(1, 379, 334, 1), pal.window_border(background), 1.);
+                let note = format!("第 {} 张，可拖出 PNG", self.selected + 1);
+                let hint = if self.clear_pending {
+                    CONFIRM
+                } else {
+                    self.status.as_deref().unwrap_or(&note)
+                };
                 p.text(
-                    if self.clear_pending {
-                        CONFIRM
-                    } else {
-                        self.status.as_deref().unwrap_or(&note)
-                    },
-                    r(18, 389, 334, 24),
+                    hint,
+                    r(20, 391, 242, 28),
                     12. * s,
                     pal.on_surface_muted,
                     false,
                     true,
                 )?;
             } else {
-                let (title, guide, note) = if !self.enabled {
+                p.text(
+                    "\u{e722}",
+                    r(140, 93, 56, 52),
+                    33. * s,
+                    pal.accent,
+                    true,
+                    false,
+                )?;
+                text("暂无暂存截图", r(20, 149, 296, 30), 16., pal.on_surface)?;
+                text(
+                    "点击右上角相机开始截图",
+                    r(20, 183, 296, 28),
+                    13.,
+                    pal.on_surface_muted,
+                )?;
+                p.fill(r(1, 324, 334, 1), pal.window_border(background), 1.);
+                for (y, key, value) in [
                     (
-                        "截图组件已关闭",
-                        "可在「管理组件」重新启用",
-                        "关闭组件时会清空暂存",
-                    )
-                } else if self.automatic {
-                    ("暂无暂存截图", "自动暂存已开启", "")
-                } else {
-                    ("暂无截图", "手动暂存", "自动暂存已关闭")
-                };
-                text(title, r(24, 107, 392, 34), 18., pal.on_surface)?;
-                text(guide, r(24, 146, 392, 26), 13., pal.on_surface_muted)?;
-                text(note, r(16, 271, 408, 32), 13., pal.on_surface)?;
-                text("仅本次会话", r(16, 304, 408, 28), 12., pal.on_surface_muted)?;
+                        284,
+                        "自动暂存",
+                        if self.automatic {
+                            "已开启"
+                        } else {
+                            "已关闭"
+                        },
+                    ),
+                    (334, "手动暂存", "Ctrl+D"),
+                    (381, "保留时间", "本次会话"),
+                ] {
+                    p.text(
+                        key,
+                        r(21, y + 6, 136, 26),
+                        14. * s,
+                        pal.on_surface,
+                        false,
+                        true,
+                    )?;
+                    text(value, r(208, y, 108, 34), 13., pal.on_surface_muted)?;
+                }
             }
             for (cmd, a, label) in self.controls() {
                 let hot = self.hover == Some(cmd);
                 match cmd {
+                    Fold => {
+                        let pos = |x: i32, y: i32| {
+                            ((x as f32 * s).round() as i32, (y as f32 * s).round() as i32)
+                        };
+                        let color = if hot || self.fixed {
+                            pal.accent
+                        } else {
+                            pal.on_surface_muted
+                        };
+                        for i in 0..23 {
+                            p.line(
+                                pos(304, 9 + i),
+                                pos(304 + i, 9 + i),
+                                s * 1.5,
+                                if self.fixed {
+                                    color
+                                } else {
+                                    pal.surface_card_alt
+                                },
+                            );
+                        }
+                        for (a, b) in [
+                            ((304, 9), (304, 32)),
+                            ((304, 32), (327, 32)),
+                            ((327, 32), (304, 9)),
+                        ] {
+                            p.line(pos(a.0, a.1), pos(b.0, b.1), 1.4 * s, color);
+                        }
+                    }
                     Preview => continue,
                     Select(i) => {
                         let active = self.selected == i;
@@ -172,7 +229,7 @@ impl Plugin {
                             Clear | Close => (background, pal.on_surface_muted),
                             _ => (pal.surface_card, pal.on_surface),
                         };
-                        p.rounded(a, 7. * s, bg, 1.);
+                        p.rounded(a, 17. * s, bg, 1.);
                         let glyph = match cmd {
                             New => "\u{e722}",
                             Copy => "\u{e8c8}",
@@ -186,10 +243,10 @@ impl Plugin {
                         };
                         p.text(glyph, a, 17. * s, fg, true, false)?;
                         if hot && !self.clear_pending {
-                            p.rounded(r(16, 381, 306, 32), 8. * s, background, 1.);
+                            p.rounded(r(16, 381, 245, 40), 8. * s, background, 1.);
                             p.text(
                                 label,
-                                r(20, 387, 300, 26),
+                                r(20, 391, 230, 26),
                                 13. * s,
                                 pal.on_surface,
                                 false,
@@ -217,6 +274,10 @@ pub(in super::super) fn panel() -> Result<()> {
     register(CLASS, Some(panel_proc), IDC_ARROW)?;
     let mut pt = POINT::default();
     let _ = unsafe { GetCursorPos(&mut pt) };
+    let anchor = serde_json::from_value::<[i32; 4]>(capture::option("bar"))
+        .unwrap_or([pt.x, pt.y, pt.x, pt.y]);
+    pt.x = anchor[0] + (anchor[2] - anchor[0]) / 2;
+    pt.y = anchor[1] + (anchor[3] - anchor[1]) / 2;
     use crate::displays;
     let screens = displays::all();
     let screen = screens
@@ -238,15 +299,54 @@ pub(in super::super) fn panel() -> Result<()> {
         p.clear_pending = false;
         p.hover = None;
         let rect = p.rect(0, 0, WIDTH, HEIGHT);
-        rect.offset(
-            if pt.x + rect.width + 36 < work.right() {
-                pt.x + 32
+        let gap = (8. * scale) as i32;
+        let right = pt.x > work.center().0;
+        let vertical = anchor[3] - anchor[1] > anchor[2] - anchor[0];
+        let x = if vertical {
+            if right {
+                anchor[0] - gap - rect.width
             } else {
-                pt.x - rect.width - 32
-            },
-            pt.y - 48,
-        )
-        .fit(work)
+                anchor[2] + gap
+            }
+        } else if right {
+            (anchor[2] - rect.width).min(work.right() - rect.width - gap)
+        } else {
+            anchor[0].max(work.x + gap)
+        };
+        let y = if anchor[1] < work.center().1 && anchor[3] - anchor[1] <= anchor[2] - anchor[0] {
+            (anchor[3] + gap).max(work.y + gap)
+        } else {
+            work.y + gap
+        };
+        let area = rect.offset(x, y).fit(work);
+        unsafe {
+            let mut prev = None;
+            let mut fixed = vec![];
+            while let Ok(win) = FindWindowExW(None, prev, w!("BupoComponentsMenu"), None) {
+                prev = Some(win);
+                let mut r = RECT::default();
+                if !GetPropW(win, w!("Bupo.Fixed")).is_invalid()
+                    && GetWindowRect(win, &mut r).is_ok()
+                {
+                    fixed.push(Area::from_points((r.left, r.top), (r.right, r.bottom)));
+                }
+            }
+            if fixed.iter().any(|r| r.intersect(area).is_some()) {
+                for other in &fixed {
+                    for (x, y) in [
+                        (other.right() + gap, area.y),
+                        (other.x - rect.width - gap, area.y),
+                        (area.x, other.bottom() + gap),
+                    ] {
+                        let candidate = rect.offset(x, y).fit(work);
+                        if fixed.iter().all(|r| r.intersect(candidate).is_none()) {
+                            return candidate;
+                        }
+                    }
+                }
+            }
+        }
+        area
     });
     let painter = render::Painter::new(&Image {
         width: 1,
@@ -284,7 +384,7 @@ pub(in super::super) fn panel() -> Result<()> {
 }
 
 fn round_panel(hwnd: HWND, area: Area, scale: f32) {
-    let d = (24. * scale).round() as i32;
+    let d = (28. * scale).round() as i32;
     unsafe {
         let region = CreateRoundRectRgn(0, 0, area.width + 1, area.height + 1, d, d);
         if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), true) == 0 {
@@ -312,6 +412,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             WM_NCDESTROY => {
                 with_plugin(|p| {
                     p.window = None;
+                    p.fixed = false;
                     p.pressed = None;
                     p.painter = None;
                 });
@@ -329,7 +430,15 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 }
             }
             WM_ERASEBKGND => return LRESULT(1),
-            WM_ACTIVATE if wp.0 & 65535 == 0 && lp.0 == 0 => dismiss(),
+            WM_ACTIVATE if wp.0 & 65535 == 0 && !with_plugin(|p| p.fixed) => {
+                let mut pid = 0;
+                if lp.0 != 0 {
+                    GetWindowThreadProcessId(HWND(lp.0 as *mut _), Some(&mut pid));
+                }
+                if pid != std::process::id() {
+                    dismiss();
+                }
+            }
             WM_CLOSE | WM_DISPLAYCHANGE => dismiss(),
             WM_DPICHANGED => {
                 let suggested = *(lp.0 as *const RECT);
@@ -365,6 +474,16 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let point = mouse_point(lp);
                 let cmd = with_plugin(|p| p.hit(point));
+                if cmd.is_none()
+                    && with_plugin(|p| p.fixed && p.rect(0, 0, 240, 56).contains(point))
+                {
+                    return DefWindowProcW(
+                        hwnd,
+                        WM_NCLBUTTONDOWN,
+                        WPARAM(HTCAPTION as usize),
+                        LPARAM(GetMessagePos() as isize),
+                    );
+                }
                 if let Some(cmd) = cmd {
                     if msg == WM_LBUTTONDBLCLK && matches!(cmd, Remove | Clear) {
                         return LRESULT(0);

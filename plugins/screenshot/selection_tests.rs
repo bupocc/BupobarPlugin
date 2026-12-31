@@ -31,6 +31,7 @@ fn fixture(mode: Selection) -> SelectionWindow {
         busy: false,
         hide_bar: false,
         restored: false,
+        pin: None,
     }
 }
 
@@ -289,5 +290,56 @@ fn live_selection_text_pin_and_record() {
         assert!(
             matches!(TOOLS.with(|s|s.borrow_mut().queue.pop()),Some(Request::Record(a)) if a==area)
         );
+    }
+}
+
+#[test]
+fn pin_relocation_retains_undo_and_redo() {
+    let mut ctx = fixture(Selection::Screenshot);
+    let a = Area::from_points((120, 120), (500, 400));
+    ctx.editor.selected = Some(a);
+    ctx.editor.add_text((155, 170), "test", 1.);
+    let local = a.offset(-120, -120);
+    let mut copy = ctx.editor.relocated(local, local);
+    assert_eq!(copy.marks[0].start, (35, 50));
+    copy.undo();
+    assert!(copy.can_redo());
+    let mut moved = copy.relocated(ctx.editor.bounds, a.offset(14, 17));
+    moved.redo();
+    assert_eq!(moved.marks[0].start, (169, 187));
+}
+
+#[test]
+fn live_pin_toolbar_and_undo_with_synthetic_crop() {
+    let mut ctx = fixture(Selection::Screenshot);
+    let area = Area::from_points((60, 90), (440, 360));
+    ctx.editor.selected = Some(area);
+    ctx.editor.add_text((100, 140), "标注", 1.);
+    let image = std::rc::Rc::new(ctx.painter.export(&ctx.editor, &ctx.image).unwrap());
+    pin::from_editor(area, image, &ctx.image, &ctx.editor, None).unwrap();
+    let hwnd = TOOLS.with(|s| s.borrow().screenshot.pins[0]);
+    pin::edit(hwnd).unwrap();
+    let selection = TOOLS.with(|s| s.borrow().selection.unwrap());
+    unsafe {
+        let ptr = live(selection).unwrap();
+        assert_eq!((*ptr).pin, Some(hwnd));
+        assert!(!IsWindowVisible(hwnd).as_bool());
+        let bar = (*ptr).bar().unwrap();
+        let region = CreateRectRgn(0, 0, 0, 0);
+        GetWindowRgn(selection, region);
+        let (x, y) = bar.rect.center();
+        assert!(PtInRegion(region, x, y).as_bool());
+        let _ = DeleteObject(region.into());
+        assert_eq!((*ptr).editor.marks.len(), 1);
+        (*ptr).activate(Action::Undo);
+        assert!((*ptr).editor.marks.is_empty());
+        (*ptr).activate(Action::Pin);
+        output(selection, Action::Pin).unwrap();
+        assert!(IsWindowVisible(hwnd).as_bool());
+        pin::edit(hwnd).unwrap();
+        let again = TOOLS.with(|s| s.borrow().selection.unwrap());
+        assert!((*live(again).unwrap()).editor.can_redo());
+        close(again);
+        let _ = DestroyWindow(hwnd);
     }
 }

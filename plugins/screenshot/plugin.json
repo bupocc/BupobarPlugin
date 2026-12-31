@@ -4,6 +4,6 @@
   "description": "截取区域、标注、贴图和暂存",
   "author": "BupoBar",
   "metric": "screenshot",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "type": "screenshot"
 }

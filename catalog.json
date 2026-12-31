@@ -7,10 +7,10 @@
       "description": "截取区域、标注、贴图和暂存",
       "author": "BupoBar",
       "metric": "screenshot",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "type": "screenshot",
-      "sha256": "1f13fe4b3996ff40632512c7b159a674e47e584f78daa61d18a03c87ac10eb48",
-      "size": 420352
+      "sha256": "5b22b7a424df43b634b4c4d1845d97d1098a4ff879184d9c417c921920cd1094",
+      "size": 475648
     },
     {
       "id": "weather",
@@ -19,9 +19,9 @@
       "author": "BupoBar",
       "metric": "weather",
       "type": "indicator",
-      "version": "2.2.0",
-      "sha256": "1708b8f7b69a8d6704a50e13f43f767aea1023dc0a04f73771716cbd67c5a37e",
-      "size": 212992
+      "version": "2.3.0",
+      "sha256": "137fe476b94ec23c7625f83131f09dc5003cc2a6f7ef54badc19354ac6ad5cbd",
+      "size": 463872
     },
     {
       "id": "disk-space",
@@ -55,6 +55,17 @@
       "type": "indicator",
       "sha256": "106955d347a116b377672672bd7490229f6024a03bb66eb0b4995d341d0cd1d3",
       "size": 228352
+    },
+    {
+      "id": "pomodoro",
+      "name": "番茄钟",
+      "description": "自定义专注时间，暂停、继续与到时提醒",
+      "author": "BupoBar",
+      "metric": "pomodoro",
+      "type": "indicator",
+      "version": "1.0.0",
+      "sha256": "d7493892d978932e9e02ee851fc8cf50896c1d861c72ce12f27667035695216b",
+      "size": 213504
     }
   ]
 }

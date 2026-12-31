@@ -41,16 +41,23 @@ pub struct Palette {
     pub on_surface_muted: Color,
     pub danger_soft: Color,
     pub danger: Color,
+    border: Color,
 }
 impl Palette {
     pub fn window_border(&self, _: Color) -> Color {
-        Color::rgb(0xd1d7e1)
+        self.border
     }
 }
 pub fn current() -> Theme {
-    let c = Color::rgb;
+    let values = crate::capture::option("theme");
+    let mut i = 0;
+    let mut c = |fallback| {
+        let rgb = serde_json::from_value::<[u8; 3]>(values[i].clone()).ok();
+        i += 1;
+        rgb.map_or_else(|| Color::rgb(fallback), |[r, g, b]| Color { r, g, b })
+    };
     Theme {
-        scale: 1.,
+        scale: (crate::capture::option("scale").as_f64().unwrap_or(1.) as f32).clamp(0.5, 3.),
         palette: Palette {
             surface: c(0xf8f9fc),
             surface_card: c(0xffffff),
@@ -64,6 +71,7 @@ pub fn current() -> Theme {
             on_surface_muted: c(0x506078),
             danger_soft: c(0xffe3e4),
             danger: c(0xa11b2b),
+            border: c(0xd1d7e1),
         },
     }
 }

@@ -201,7 +201,7 @@ impl Painter {
             self.target.FillEllipse(&shape, self.ink(c, 1.));
         }
     }
-    fn line(&self, a: Point, b: Point, width: f32, c: Color) {
+    pub(super) fn line(&self, a: Point, b: Point, width: f32, c: Color) {
         unsafe {
             self.target
                 .DrawLine(pos(a), pos(b), self.ink(c, 1.), width, None);

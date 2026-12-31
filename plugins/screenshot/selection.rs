@@ -22,6 +22,7 @@ struct SelectionWindow {
     busy: bool,
     hide_bar: bool,
     restored: bool,
+    pin: Option<HWND>,
 }
 impl SelectionWindow {
     fn monitor(&self) -> (Area, f32) {
@@ -159,6 +160,21 @@ pub(super) fn open_selection(mode: Selection) -> Result<()> {
 }
 
 pub(super) fn open(mode: Selection, saved: Option<screenshot::Entry>) -> Result<()> {
+    open_document(mode, saved, None, None)
+}
+pub(super) fn edit_pin(
+    hwnd: HWND,
+    entry: screenshot::Entry,
+    history: Option<Editor>,
+) -> Result<()> {
+    open_document(Selection::Screenshot, Some(entry), Some(hwnd), history)
+}
+fn open_document(
+    mode: Selection,
+    saved: Option<screenshot::Entry>,
+    pin: Option<HWND>,
+    history: Option<Editor>,
+) -> Result<()> {
     if let Some(hwnd) = TOOLS.with(|slot| slot.borrow().selection) {
         unsafe {
             // A repeated shortcut must not discard edits or start another capture.
@@ -220,6 +236,9 @@ pub(super) fn open(mode: Selection, saved: Option<screenshot::Entry>) -> Result<
         editor.source = source;
         editor.selected = Some(source);
     }
+    if let Some(history) = history {
+        editor = history.relocated(bounds, source);
+    }
     let painter = render::Painter::new(&image).map_err(|e| format!("无法准备截图编辑器：{e}"))?;
     show(SelectionWindow {
         mode,
@@ -236,6 +255,7 @@ pub(super) fn open(mode: Selection, saved: Option<screenshot::Entry>) -> Result<
         busy: false,
         hide_bar: false,
         restored: saved.is_some(),
+        pin,
     })?;
     Ok(())
 }
@@ -264,6 +284,10 @@ fn show(context: SelectionWindow) -> Result<HWND> {
             Box::into_raw(Box::new(context)) as isize,
         );
         TOOLS.with(|s| s.borrow_mut().selection = Some(hwnd));
+        if let Some(pin) = live(hwnd).and_then(|p| (*p).pin) {
+            sync_pin_region(hwnd);
+            let _ = ShowWindow(pin, SW_HIDE);
+        }
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
@@ -371,7 +395,40 @@ fn input_text(hwnd: HWND, anchor: Point) -> Result<()> {
     Ok(())
 }
 
+fn sync_pin_region(hwnd: HWND) {
+    let Some(ptr) = live(hwnd) else { return };
+    let ctx = unsafe { &*ptr };
+    if ctx.pin.is_none() {
+        return;
+    }
+    let a = ctx.editor.source;
+    unsafe {
+        let combined = CreateRectRgn(a.x - 1, a.y - 1, a.right() + 1, a.bottom() + 1);
+        for rect in ctx
+            .bar()
+            .map(|b| b.rect)
+            .into_iter()
+            .chain(ctx.edit.and_then(|(edit, _)| {
+                let mut r = RECT::default();
+                GetWindowRect(edit, &mut r).ok()?;
+                Some(Area::from_points(
+                    (r.left - ctx.area.x, r.top - ctx.area.y),
+                    (r.right - ctx.area.x, r.bottom - ctx.area.y),
+                ))
+            }))
+        {
+            let part =
+                CreateRoundRectRgn(rect.x, rect.y, rect.right() + 1, rect.bottom() + 1, 12, 12);
+            CombineRgn(Some(combined), Some(combined), Some(part), RGN_OR);
+            let _ = DeleteObject(part.into());
+        }
+        if SetWindowRgn(hwnd, Some(combined), true) == 0 {
+            let _ = DeleteObject(combined.into());
+        }
+    }
+}
 fn invalidate(hwnd: HWND) {
+    sync_pin_region(hwnd);
     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
 }
 
@@ -630,9 +687,14 @@ pub(super) fn output(hwnd: HWND, action: Action) -> Result<()> {
                     };
                     capture::save_png(&path, &image)?;
                 }
-                Action::Pin => pin::open(area, image.clone())?,
+                Action::Pin => {
+                    pin::from_editor(area, image.clone(), &ctx.image, &ctx.editor, ctx.pin)?
+                }
                 Action::Stash => {}
                 _ => return Err("无效的截图操作".into()),
+            }
+            if ctx.pin.is_some() && action != Action::Pin {
+                pin::from_editor(area, image.clone(), &ctx.image, &ctx.editor, ctx.pin)?;
             }
             screenshot::remember(area, image, action == Action::Stash)?;
             Ok(true)
@@ -678,6 +740,9 @@ unsafe extern "system" fn selection_proc(
                         tools.selection = None;
                     }
                 });
+                if let Some(pin) = (*p).pin {
+                    pin::reveal(pin);
+                }
                 drop(Box::from_raw(p));
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             }
@@ -692,6 +757,35 @@ unsafe extern "system" fn selection_proc(
                     queue(Request::Error(format!("截图预览失败：{error}")));
                 }
             }
+            WM_ACTIVATE
+                if wparam.0 & 65535 == 0
+                    && (*p).pin.is_some()
+                    && !(*p).busy
+                    && (*p).edit.is_none() =>
+            {
+                let _ = PostMessageW(Some(hwnd), WM_APP + 4, WPARAM(0), LPARAM(0));
+            }
+            m if m == WM_APP + 4
+                && (*p).pin.is_some()
+                && !(*p).busy
+                && GetForegroundWindow() != hwnd =>
+            {
+                (*p).editor.cancel_drag();
+                let ctx = &*p;
+                if let Some(area) = ctx.editor.selected
+                    && let Ok(image) = ctx.painter.export(&ctx.editor, &ctx.image)
+                {
+                    let _ = pin::from_editor(
+                        area.offset(ctx.area.x, ctx.area.y),
+                        std::rc::Rc::new(image),
+                        &ctx.image,
+                        &ctx.editor,
+                        ctx.pin,
+                    );
+                }
+                close(hwnd);
+            }
+            WM_CONTEXTMENU | WM_RBUTTONDOWN | WM_RBUTTONUP if (*p).pin.is_some() => {}
             WM_DISPLAYCHANGE => {
                 close(hwnd);
                 queue(Request::Error("屏幕布局已改变，请重新选择区域".into()));

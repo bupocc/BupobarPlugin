@@ -11,8 +11,8 @@ pub(super) use panel::panel;
 const CLASS: PCWSTR = w!("BupoBarScreenshotPlugin");
 const LIMIT: usize = 8;
 const BUDGET: usize = 96 * 1024 * 1024;
-const WIDTH: i32 = 440;
-const HEIGHT: i32 = 424;
+const WIDTH: i32 = 336;
+const HEIGHT: i32 = 430;
 
 #[derive(Clone)]
 pub(super) struct Entry {
@@ -23,7 +23,7 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    fn new(area: Area, image: Rc<Image>) -> Self {
+    pub(super) fn new(area: Area, image: Rc<Image>) -> Self {
         let now = unsafe { GetLocalTime() };
         let time = format!("{:02}:{:02}:{:02}", now.wHour, now.wMinute, now.wSecond);
         let factor = (800. / image.width as f32)
@@ -91,6 +91,7 @@ impl Entry {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Command {
     New,
+    Fold,
     Copy,
     Edit,
     Pin,
@@ -116,6 +117,7 @@ pub(super) struct Plugin {
     pressed: Option<(Command, Point)>,
     status: Option<String>,
     clear_pending: bool,
+    fixed: bool,
 }
 impl Default for Plugin {
     fn default() -> Self {
@@ -132,6 +134,7 @@ impl Default for Plugin {
             pressed: None,
             status: None,
             clear_pending: false,
+            fixed: false,
         }
     }
 }
@@ -216,7 +219,9 @@ pub(super) fn start(saved: Option<Entry>) -> Result<()> {
     if !with_plugin(|p| p.enabled) {
         return Err("请在「管理组件」启用截图组件".into());
     }
-    dismiss();
+    if !with_plugin(|p| p.fixed) {
+        dismiss();
+    }
     selection::open(Selection::Screenshot, saved)
 }
 
@@ -243,6 +248,24 @@ pub(super) fn run(command: Command) -> Result<()> {
     let Some(hwnd) = with_plugin(|p| p.window) else {
         return Ok(());
     };
+    if command == Fold {
+        let fixed = with_plugin(|p| p.fixed);
+        unsafe {
+            if !fixed {
+                SetPropW(
+                    hwnd,
+                    w!("Bupo.Fixed"),
+                    Some(HANDLE(std::ptr::dangling_mut())),
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                let _ = RemovePropW(hwnd, w!("Bupo.Fixed"));
+            }
+        }
+        with_plugin(|p| p.fixed = !fixed);
+        refresh();
+        return Ok(());
+    }
     if command == Close {
         dismiss();
         return Ok(());
@@ -348,7 +371,7 @@ mod tests {
             let area = p.rect(0, 0, WIDTH, HEIGHT);
             let canvas = render::Canvas::new(area).unwrap();
             p.paint(canvas.dc, &painter).unwrap();
-            assert_eq!(p.controls().len(), 1);
+            assert_eq!(p.controls().len(), 2);
             for i in 0..LIMIT {
                 p.append(
                     Entry::new(
@@ -364,7 +387,7 @@ mod tests {
                 assert_eq!(p.hit(r.center()), Some(cmd));
             }
             p.paint(canvas.dc, &painter).unwrap();
-            let (x, y) = p.rect(16, 56, 408, 186).center();
+            let (x, y) = p.rect(16, 62, 304, 174).center();
             assert_eq!(canvas.pixels().unwrap().color(x, y), Some((70, 7, 30)));
         }
     }

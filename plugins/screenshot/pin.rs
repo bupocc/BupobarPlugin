@@ -1,4 +1,4 @@
-//! A pin owns only flattened pixels. Moving or zooming it never changes the export.
+//! Live pins retain the cropped source and local edit history. Exports are flattened.
 use super::*;
 use std::rc::Rc;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
@@ -6,12 +6,80 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
 const CLASS: PCWSTR = w!("BupoBarScreenshotPin");
 struct Pin {
     image: Rc<Image>,
+    layers: Option<(Rc<Image>, editor::Editor)>,
+    down: Option<POINT>,
     zoom: i32,
     busy: bool,
 }
 
 pub(super) fn open(area: Area, image: impl Into<Rc<Image>>) -> Result<()> {
-    let image = image.into();
+    create(area, image.into(), None)
+}
+pub(super) fn from_editor(
+    area: Area,
+    image: Rc<Image>,
+    original: &Image,
+    editor: &editor::Editor,
+    existing: Option<HWND>,
+) -> Result<()> {
+    let crop = editor.selected.ok_or("未选择区域")?;
+    let local = crop.offset(-crop.x, -crop.y);
+    let source = if editor.marks.is_empty() {
+        image.clone()
+    } else {
+        Rc::new(original.crop(crop)?)
+    };
+    let layers = Some((source, editor.relocated(local, local)));
+    if let Some(hwnd) = existing
+        && let Some(ptr) = live(hwnd)
+    {
+        unsafe {
+            (*ptr).image = image;
+            (*ptr).layers = layers;
+            (*ptr).zoom = 100;
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                area.x - 1,
+                area.y - 1,
+                area.width + 2,
+                area.height + 2,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        return Ok(());
+    }
+    create(area, image, layers)
+}
+pub(super) fn edit(hwnd: HWND) -> Result<()> {
+    let Some(ptr) = live(hwnd) else { return Ok(()) };
+    let mut r = RECT::default();
+    unsafe {
+        GetWindowRect(hwnd, &mut r).map_err(|e| e.to_string())?;
+    }
+    let (source, history) = unsafe {
+        match &(*ptr).layers {
+            Some((source, history)) => (source.clone(), Some(history.clone())),
+            None => ((*ptr).image.clone(), None),
+        }
+    };
+    let area = Area {
+        x: r.left + 1,
+        y: r.top + 1,
+        width: source.width,
+        height: source.height,
+    };
+    selection::edit_pin(hwnd, screenshot::Entry::new(area, source), history)
+}
+pub(super) fn reveal(hwnd: HWND) {
+    if live(hwnd).is_some() {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+}
+fn create(area: Area, image: Rc<Image>, layers: Option<(Rc<Image>, editor::Editor)>) -> Result<()> {
     register(CLASS, Some(pin_proc), IDC_SIZEALL)?;
     unsafe {
         let hwnd = CreateWindowExW(
@@ -19,10 +87,10 @@ pub(super) fn open(area: Area, image: impl Into<Rc<Image>>) -> Result<()> {
             CLASS,
             w!("截图贴图"),
             WS_POPUP,
-            area.x,
-            area.y,
-            image.width,
-            image.height,
+            area.x - 1,
+            area.y - 1,
+            image.width + 2,
+            image.height + 2,
             None,
             None,
             None,
@@ -31,6 +99,8 @@ pub(super) fn open(area: Area, image: impl Into<Rc<Image>>) -> Result<()> {
         .map_err(|e| e.to_string())?;
         let pin = Pin {
             image,
+            layers,
+            down: None,
             zoom: 100,
             busy: false,
         };
@@ -92,8 +162,8 @@ fn resize(hwnd: HWND, zoom: i32) {
         };
         let zoom = zoom.clamp(10, 400);
         let image = &(*p).image;
-        let w = (image.width * zoom / 100).max(1);
-        let h = (image.height * zoom / 100).max(1);
+        let w = (image.width * zoom / 100).max(1) + 2;
+        let h = (image.height * zoom / 100).max(1) + 2;
         (*p).zoom = zoom;
         let _ = SetWindowPos(
             hwnd,
@@ -105,44 +175,6 @@ fn resize(hwnd: HWND, zoom: i32) {
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
         let _ = InvalidateRect(Some(hwnd), None, false);
-    }
-}
-
-fn menu(hwnd: HWND) {
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        let _ = AppendMenuW(menu, MF_STRING, 1, w!("复制截图\tCtrl+C"));
-        let _ = AppendMenuW(menu, MF_STRING, 2, w!("另存为 PNG…\tCtrl+S"));
-        let _ = AppendMenuW(menu, MF_STRING, 3, w!("恢复原始大小\t双击"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, 4, w!("关闭贴图\tEsc"));
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let id = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
-            None,
-            hwnd,
-            None,
-        )
-        .0;
-        let _ = DestroyMenu(menu);
-        if live(hwnd).is_none() {
-            return;
-        }
-        match id {
-            1 => request(hwnd, Action::Copy),
-            2 => request(hwnd, Action::Save),
-            3 => resize(hwnd, 100),
-            4 => {
-                let _ = DestroyWindow(hwnd);
-            }
-            _ => {}
-        }
     }
 }
 
@@ -175,10 +207,10 @@ unsafe extern "system" fn pin_proc(
                     let image = &(*p).image;
                     StretchDIBits(
                         dc,
-                        0,
-                        0,
-                        r.right,
-                        r.bottom,
+                        1,
+                        1,
+                        r.right - 2,
+                        r.bottom - 2,
                         0,
                         0,
                         image.width,
@@ -188,23 +220,45 @@ unsafe extern "system" fn pin_proc(
                         DIB_RGB_COLORS,
                         SRCCOPY,
                     );
+                    let c = dialog_theme::current().palette.accent;
+                    let brush = CreateSolidBrush(COLORREF(u32::from_le_bytes([c.r, c.g, c.b, 0])));
+                    FrameRect(dc, &r, brush);
+                    let _ = DeleteObject(brush.into());
                 }
                 let _ = EndPaint(hwnd, &ps);
             }
             WM_LBUTTONDOWN => {
-                return DefWindowProcW(
-                    hwnd,
-                    WM_NCLBUTTONDOWN,
-                    WPARAM(HTCAPTION as usize),
-                    LPARAM(GetMessagePos() as isize),
-                );
+                let mut point = POINT::default();
+                let _ = GetCursorPos(&mut point);
+                (*p).down = Some(point);
+                SetCapture(hwnd);
             }
+            WM_MOUSEMOVE if (*p).down.is_some() => {
+                let mut point = POINT::default();
+                let _ = GetCursorPos(&mut point);
+                let start = (*p).down.unwrap();
+                if (point.x - start.x).abs().max((point.y - start.y).abs()) >= 4 {
+                    (*p).down = None;
+                    let _ = ReleaseCapture();
+                    return DefWindowProcW(
+                        hwnd,
+                        WM_NCLBUTTONDOWN,
+                        WPARAM(HTCAPTION as usize),
+                        LPARAM(GetMessagePos() as isize),
+                    );
+                }
+            }
+            WM_LBUTTONUP if (*p).down.take().is_some() => {
+                let _ = ReleaseCapture();
+                queue(Request::EditPin(hwnd));
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE => (*p).down = None,
             WM_LBUTTONDBLCLK => resize(hwnd, 100),
             WM_MOUSEWHEEL => resize(
                 hwnd,
                 (*p).zoom + 10 * ((wparam.0 >> 16) as i16).signum() as i32,
             ),
-            WM_CONTEXTMENU => menu(hwnd),
+            WM_CONTEXTMENU | WM_RBUTTONUP => {}
             WM_KEYDOWN if wparam.0 == 27 => {
                 let _ = DestroyWindow(hwnd);
             }

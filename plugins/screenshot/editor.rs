@@ -113,7 +113,7 @@ impl Tool {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Mark {
     pub tool: Tool,
     pub color: u32,
@@ -125,14 +125,14 @@ pub(super) struct Mark {
     pub text: String,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Drag {
     Select(Point, Option<Area>),
     Adjust(Point, Area, Edges),
     Draw(Mark),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Editor {
     pub bounds: Area,
     pub source: Area,
@@ -181,6 +181,28 @@ impl Editor {
             self.color = 0;
         }
         self.tool = tool;
+    }
+    // Keep coordinates local to the pinned crop, including redo and freehand samples.
+    pub fn relocated(&self, bounds: Area, source: Area) -> Self {
+        let mut copy = self.clone();
+        let old = self.selected.unwrap_or(self.source);
+        let offset = |p: &mut Point| {
+            p.0 += source.x - old.x;
+            p.1 += source.y - old.y;
+        };
+        for mark in copy.marks.iter_mut().chain(&mut copy.redo) {
+            offset(&mut mark.start);
+            offset(&mut mark.end);
+            for point in &mut mark.points {
+                offset(point)
+            }
+        }
+        copy.drag = None;
+        copy.cursor = source.center();
+        copy.bounds = bounds;
+        copy.source = source;
+        copy.selected = Some(source);
+        copy
     }
     pub fn undo(&mut self) {
         if let Some(mark) = self.marks.pop() {

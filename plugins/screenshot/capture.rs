@@ -223,6 +223,9 @@ fn clipboard(host: HWND, format: u32, bytes: &[u8]) -> Result<()> {
 }
 
 thread_local! {static OPTIONS:std::cell::RefCell<serde_json::Value>=const{std::cell::RefCell::new(serde_json::Value::Null)};}
+pub(super) fn option(name: &str) -> serde_json::Value {
+    OPTIONS.with(|v| v.borrow()[name].clone())
+}
 pub(super) fn configure(json: &str) {
     if let Ok(value) = serde_json::from_str(json) {
         OPTIONS.with(|v| *v.borrow_mut() = value);

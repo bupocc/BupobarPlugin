@@ -37,6 +37,7 @@ enum Request {
     Screenshot(HWND, Action),
     Color(String),
     PinOutput(HWND, Action),
+    EditPin(HWND),
     Record(Area),
 }
 #[derive(Default)]
@@ -57,6 +58,7 @@ fn tick(host: HWND) {
             Request::Error(e) => Err(e),
             Request::Plugin(command) => screenshot::run(command),
             Request::Screenshot(hwnd, action) => selection::output(hwnd, action),
+            Request::EditPin(hwnd) => pin::edit(hwnd),
             Request::PinOutput(hwnd, action) => pin::output(hwnd, action),
             Request::Color(text) => capture::copy_text(host, &text),
 

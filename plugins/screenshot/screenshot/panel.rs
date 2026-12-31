@@ -32,7 +32,7 @@ impl Plugin {
         .into_iter()
         .enumerate()
         {
-            controls.push((cmd, r(16 + i as i32 * 83, 336, 76, 36), label));
+            controls.push((cmd, r(24 + i as i32 * 79, 336, 76, 36), label));
         }
         controls.push((
             Clear,
@@ -69,19 +69,27 @@ impl Plugin {
         let client = r(0, 0, WIDTH, HEIGHT);
         p.frame(dc, client, || {
             p.fill(client, pal.window_border(pal.surface), 1.);
-            p.rounded(inner(client, 1), 11. * s, pal.surface, 1.);
-            p.rounded(r(16, 16, 44, 24), 6. * s, pal.accent_container, 1.);
-            text("插件", r(16, 16, 44, 24), 12., pal.on_accent_container)?;
+            let background = pal.surface_card_alt;
+            p.rounded(inner(client, 1), 13. * s, background, 1.);
             p.text(
                 "截图暂存",
-                r(70, 14, 205, 30),
-                17. * s,
+                r(18, 16, 120, 34),
+                18. * s,
                 pal.on_surface,
                 false,
                 true,
             )?;
+            text(
+                &format!("{} / {}", self.items.len(), LIMIT),
+                r(102, 13, 64, 32),
+                13.,
+                pal.on_surface_muted,
+            )?;
             let preview = r(16, 56, 408, 186);
-            p.rounded(preview, 10. * s, pal.surface_card_alt, 1.);
+            p.rounded(r(16, 56, 408, 218), 12. * s, pal.surface_card, 1.);
+            if !self.items.is_empty() {
+                p.rounded(r(16, 328, 408, 52), 12. * s, pal.surface_card, 1.);
+            }
             if let Some(entry) = self.current() {
                 p.thumbnail(&entry.preview, inner(preview, 6))?;
                 let meta = format!(
@@ -90,23 +98,14 @@ impl Plugin {
                 );
                 p.text(
                     &meta,
-                    r(18, 249, 246, 24),
+                    r(28, 244, 246, 24),
                     12. * s,
                     pal.on_surface_muted,
                     false,
                     true,
                 )?;
-                text(
-                    "拖出分享 PNG",
-                    r(321, 245, 103, 26),
-                    12.,
-                    pal.on_surface_muted,
-                )?;
-                let note = format!(
-                    "本次暂存  {} / {}    ·    退出后清空",
-                    self.selected + 1,
-                    self.items.len()
-                );
+                text("PNG", r(321, 245, 103, 26), 12., pal.on_surface_muted)?;
+                let note = format!("第 {} 张，共 {} 张", self.selected + 1, self.items.len());
                 p.text(
                     if self.clear_pending {
                         CONFIRM
@@ -122,32 +121,19 @@ impl Plugin {
             } else {
                 let (title, guide, note) = if !self.enabled {
                     (
-                        "截图插件已关闭",
-                        "可在「设置 → 控制中心」重新启用",
-                        "关闭插件时会清空暂存",
+                        "截图组件已关闭",
+                        "可在「管理组件」重新启用",
+                        "关闭组件时会清空暂存",
                     )
                 } else if self.automatic {
-                    (
-                        "暂无截图",
-                        "复制、保存或贴图后，成图会出现在这里",
-                        "也可以在编辑器中按 Ctrl+D 直接暂存",
-                    )
+                    ("暂无暂存截图", "自动暂存已开启", "")
                 } else {
-                    (
-                        "暂无截图",
-                        "在截图编辑器中按 Ctrl+D 手动暂存",
-                        "自动暂存已关闭",
-                    )
+                    ("暂无截图", "手动暂存", "自动暂存已关闭")
                 };
                 text(title, r(24, 107, 392, 34), 18., pal.on_surface)?;
                 text(guide, r(24, 146, 392, 26), 13., pal.on_surface_muted)?;
                 text(note, r(16, 271, 408, 32), 13., pal.on_surface)?;
-                text(
-                    "暂存仅保留在内存中，退出后清空",
-                    r(16, 304, 408, 28),
-                    12.,
-                    pal.on_surface_muted,
-                )?;
+                text("仅本次会话", r(16, 304, 408, 28), 12., pal.on_surface_muted)?;
             }
             for (cmd, a, label) in self.controls() {
                 let hot = self.hover == Some(cmd);
@@ -183,8 +169,8 @@ impl Plugin {
                             _ if hot || cmd == Copy => {
                                 (pal.accent_container, pal.on_accent_container)
                             }
-                            Clear | Close => (pal.surface, pal.on_surface_muted),
-                            _ => (pal.surface_card_alt, pal.on_surface),
+                            Clear | Close => (background, pal.on_surface_muted),
+                            _ => (pal.surface_card, pal.on_surface),
                         };
                         p.rounded(a, 7. * s, bg, 1.);
                         text(
@@ -241,8 +227,15 @@ pub(in super::super) fn panel() -> Result<()> {
         p.clear_pending = false;
         p.hover = None;
         let rect = p.rect(0, 0, WIDTH, HEIGHT);
-        rect.offset(pt.x - rect.width / 2, pt.y - rect.height / 2)
-            .fit(work)
+        rect.offset(
+            if pt.x + rect.width + 36 < work.right() {
+                pt.x + 32
+            } else {
+                pt.x - rect.width - 32
+            },
+            pt.y - 48,
+        )
+        .fit(work)
     });
     let painter = render::Painter::new(&Image {
         width: 1,
@@ -254,7 +247,7 @@ pub(in super::super) fn panel() -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             CLASS,
-            w!("插件 · 截图"),
+            w!("截图暂存"),
             WS_POPUP,
             area.x,
             area.y,
@@ -370,13 +363,6 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         with_plugin(|p| p.pressed = Some((cmd, point)));
                         SetCapture(hwnd);
                     }
-                } else if with_plugin(|p| point.1 < (54. * p.scale) as i32) {
-                    return DefWindowProcW(
-                        hwnd,
-                        WM_NCLBUTTONDOWN,
-                        WPARAM(HTCAPTION as usize),
-                        LPARAM(GetMessagePos() as isize),
-                    );
                 }
             }
             WM_LBUTTONUP => {

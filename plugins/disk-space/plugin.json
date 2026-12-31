@@ -1,9 +1,9 @@
 {
   "id": "disk-space",
-  "name": "磁盘空间",
-  "description": "显示 C 盘当前可用空间",
+  "name": "磁盘",
+  "description": "查看各磁盘的活动率、容量和剩余空间",
   "author": "BupoBar",
   "metric": "disk",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "indicator"
 }

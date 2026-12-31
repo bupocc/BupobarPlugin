@@ -4,13 +4,13 @@
     {
       "id": "screenshot",
       "name": "区域截图",
-      "description": "区域截图、标注、暂存、贴图和拖放",
+      "description": "截取区域、标注、贴图和暂存",
       "author": "BupoBar",
       "metric": "screenshot",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "type": "screenshot",
-      "sha256": "1570db9c43c1bc7769a92ef86fef5a7278d8663eb536a3d87efe1586a8e17eb0",
-      "size": 374272
+      "sha256": "03d33374b27f340188c50f38a0cc5c1ff5f46655af154aa57bfa0994530d4ae2",
+      "size": 374784
     },
     {
       "id": "year-progress",
@@ -25,25 +25,36 @@
     },
     {
       "id": "disk-space",
-      "name": "磁盘空间",
-      "description": "显示 C 盘当前可用空间",
+      "name": "磁盘",
+      "description": "查看各磁盘的活动率、容量和剩余空间",
       "author": "BupoBar",
       "metric": "disk",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "type": "indicator",
-      "sha256": "d0a537e6b98490ef6985d0294a843a45721f9f914e610196cab27304cf793b3f",
-      "size": 158720
+      "sha256": "00bafab659b8e5d541882d97ba5df705aaa853e4063a3c1a699adf5ef1aca37d",
+      "size": 208896
     },
     {
       "id": "memory",
-      "name": "内存占用",
-      "description": "查看物理内存使用率",
+      "name": "内存",
+      "description": "查看已用内存和进程占用排名",
       "author": "BupoBar",
       "metric": "memory",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "type": "indicator",
-      "sha256": "e11942140e0efc6024c78dfc3a5cf7cd130d821adc3f1027c00bdc486f33fa5e",
-      "size": 136704
+      "sha256": "579402ccee2c295f949155e45f149cbca06d4482f193d4d0ebe3f69698efc234",
+      "size": 222208
+    },
+    {
+      "id": "cpu",
+      "name": "处理器",
+      "description": "CPU 实时趋势、运行时间和进程占用排名",
+      "author": "BupoBar",
+      "metric": "cpu",
+      "version": "2.1.0",
+      "type": "indicator",
+      "sha256": "106955d347a116b377672672bd7490229f6024a03bb66eb0b4995d341d0cd1d3",
+      "size": 228352
     },
     {
       "id": "uptime",

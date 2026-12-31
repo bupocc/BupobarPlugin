@@ -1,0 +1,9 @@
+{
+  "id": "cpu",
+  "name": "处理器",
+  "description": "CPU 实时趋势、运行时间和进程占用排名",
+  "author": "BupoBar",
+  "metric": "cpu",
+  "version": "2.1.0",
+  "type": "indicator"
+}

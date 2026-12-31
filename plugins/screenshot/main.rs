@@ -171,6 +171,7 @@ fn main() -> windows::core::Result<()> {
                                 report_error(&e)
                             }
                         }
+                        line if line.starts_with("options ") => capture::configure(&line[8..]),
                         "history on" => screenshot::configure(true, true),
                         "history off" => screenshot::configure(true, false),
                         "ping" => println!("screenshot ready"),

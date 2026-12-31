@@ -10,11 +10,11 @@ impl Plugin {
     pub(super) fn controls(&self) -> Vec<(Command, Area, &'static str)> {
         use Command::*;
         let r = |x, y, w, h| self.rect(x, y, w, h);
-        let mut controls = vec![(Close, r(392, 12, 32, 32), "×")];
+        let mut controls = Vec::new();
         if !self.enabled {
             return controls;
         }
-        controls.push((New, r(286, 12, 98, 32), "＋ 新截图"));
+        controls.push((New, r(386, 10, 38, 38), "新截图"));
         if self.items.is_empty() {
             return controls;
         }
@@ -69,7 +69,7 @@ impl Plugin {
         let client = r(0, 0, WIDTH, HEIGHT);
         p.frame(dc, client, || {
             p.fill(client, pal.window_border(pal.surface), 1.);
-            let background = pal.surface_card_alt;
+            let background = pal.surface_card;
             p.rounded(inner(client, 1), 13. * s, background, 1.);
             p.text(
                 "截图暂存",
@@ -86,7 +86,7 @@ impl Plugin {
                 pal.on_surface_muted,
             )?;
             let preview = r(16, 56, 408, 186);
-            p.rounded(r(16, 56, 408, 218), 12. * s, pal.surface_card, 1.);
+            p.rounded(r(16, 56, 408, 218), 16. * s, pal.surface_card_alt, 1.);
             if !self.items.is_empty() {
                 p.rounded(r(16, 328, 408, 52), 12. * s, pal.surface_card, 1.);
             }
@@ -104,7 +104,7 @@ impl Plugin {
                     false,
                     true,
                 )?;
-                text("PNG", r(321, 245, 103, 26), 12., pal.on_surface_muted)?;
+                text("拖出 PNG", r(321, 245, 103, 26), 12., pal.on_surface_muted)?;
                 let note = format!("第 {} 张，共 {} 张", self.selected + 1, self.items.len());
                 p.text(
                     if self.clear_pending {
@@ -165,7 +165,7 @@ impl Plugin {
                         let (bg, fg) = match cmd {
                             Clear if self.clear_pending => (pal.danger_soft, pal.danger),
                             Remove | Clear if hot => (pal.danger_soft, pal.danger),
-                            New if !hot => (pal.accent, pal.on_accent),
+                            New if !hot => (pal.surface_card_alt, pal.on_surface),
                             _ if hot || cmd == Copy => {
                                 (pal.accent_container, pal.on_accent_container)
                             }
@@ -173,18 +173,29 @@ impl Plugin {
                             _ => (pal.surface_card, pal.on_surface),
                         };
                         p.rounded(a, 7. * s, bg, 1.);
-                        text(
-                            label,
-                            a,
-                            if cmd == Close {
-                                21.
-                            } else if cmd == Clear {
-                                12.
-                            } else {
-                                13.
-                            },
-                            fg,
-                        )?;
+                        let glyph = match cmd {
+                            New => "\u{e722}",
+                            Copy => "\u{e8c8}",
+                            Save => "\u{e74e}",
+                            Edit => "\u{e70f}",
+                            Pin => "\u{e718}",
+                            Remove => "\u{e74d}",
+                            Clear if self.clear_pending => "\u{e73e}",
+                            Clear => "\u{e894}",
+                            _ => "",
+                        };
+                        p.text(glyph, a, 17. * s, fg, true, false)?;
+                        if hot && !self.clear_pending {
+                            p.rounded(r(16, 381, 306, 32), 8. * s, background, 1.);
+                            p.text(
+                                label,
+                                r(20, 387, 300, 26),
+                                13. * s,
+                                pal.on_surface,
+                                false,
+                                true,
+                            )?;
+                        }
                     }
                 }
             }
@@ -318,6 +329,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 }
             }
             WM_ERASEBKGND => return LRESULT(1),
+            WM_ACTIVATE if wp.0 & 65535 == 0 && lp.0 == 0 => dismiss(),
             WM_CLOSE | WM_DISPLAYCHANGE => dismiss(),
             WM_DPICHANGED => {
                 let suggested = *(lp.0 as *const RECT);

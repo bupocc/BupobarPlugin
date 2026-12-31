@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if ((rustc -vV) -notcontains 'host: x86_64-pc-windows-msvc') { throw 'Expected x86_64-pc-windows-msvc' }
 cargo build --release --locked --target-dir target
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-$entries = foreach ($id in @('screenshot','year-progress','disk-space','memory','cpu','uptime','utc-clock')) {
+$entries = foreach ($id in @('screenshot','weather','disk-space','memory','cpu')) {
     $base = Join-Path $PSScriptRoot "plugins/$id"
     $meta = Get-Content -Raw -LiteralPath "$base/plugin.json" | ConvertFrom-Json -AsHashtable
     if ($meta.id -cne $id -or $meta.version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid plugin $id" }

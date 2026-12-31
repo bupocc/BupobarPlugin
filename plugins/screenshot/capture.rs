@@ -222,25 +222,44 @@ fn clipboard(host: HWND, format: u32, bytes: &[u8]) -> Result<()> {
     }
 }
 
-pub(super) fn save_path(host: HWND, video: bool) -> Result<Option<PathBuf>> {
+thread_local! {static OPTIONS:std::cell::RefCell<serde_json::Value>=const{std::cell::RefCell::new(serde_json::Value::Null)};}
+pub(super) fn configure(json: &str) {
+    if let Ok(value) = serde_json::from_str(json) {
+        OPTIONS.with(|v| *v.borrow_mut() = value);
+    }
+}
+fn quality() -> f32 {
+    OPTIONS.with(|v| v.borrow()["quality"].as_u64().unwrap_or(90).clamp(1, 100) as f32 / 100.)
+}
+pub(super) fn save_path(host: HWND, _video: bool) -> Result<Option<PathBuf>> {
+    let settings = OPTIONS.with(|v| v.borrow().clone());
+    let jpeg = settings["format"] == "jpg";
+    let ext = if jpeg { "jpg" } else { "png" };
+    let root = PathBuf::from(settings["directory"].as_str().unwrap_or_default());
+    let initial = HSTRING::from(root.as_os_str());
     let mut file = [0u16; 32768];
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
-    let name = format!("BupoBar-{stamp}.{}", if video { "mp4" } else { "png" });
+        .as_millis();
+    let name = format!("BupoBar-{stamp}.{ext}");
     for (out, value) in file.iter_mut().zip(name.encode_utf16()) {
-        *out = value;
+        *out = value
     }
-    let filter: Vec<u16> = if video {
-        "MP4 视频\0*.mp4\0\0"
+    let filter: Vec<u16> = if jpeg {
+        "JPEG 图片\0*.jpg;*.jpeg\0\0"
     } else {
         "PNG 图片\0*.png\0\0"
     }
     .encode_utf16()
     .collect();
-    let extension = HSTRING::from(if video { "mp4" } else { "png" });
+    let extension = HSTRING::from(ext);
     let mut options = OPENFILENAMEW {
+        lpstrInitialDir: if root.is_dir() {
+            PCWSTR(initial.as_ptr())
+        } else {
+            PCWSTR::null()
+        },
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: host,
         lpstrFilter: PCWSTR(filter.as_ptr()),
@@ -258,9 +277,18 @@ pub(super) fn save_path(host: HWND, video: bool) -> Result<Option<PathBuf>> {
             Err(format!("保存对话框无法打开（{code}）"))
         };
     }
-    Ok(Some(PathBuf::from(String::from_utf16_lossy(
+    let path = PathBuf::from(String::from_utf16_lossy(
         &file[..file.iter().position(|v| *v == 0).unwrap_or(file.len())],
-    ))))
+    ));
+    let actual = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    if actual != ext && !(jpeg && actual == "jpeg") {
+        return Err(format!("请使用 .{ext} 文件扩展名"));
+    }
+    Ok(Some(path))
 }
 
 pub(super) fn save_png(path: &Path, image: &Image) -> Result<()> {
@@ -324,7 +352,11 @@ fn encode_png(path: &Path, image: &Image) -> Result<()> {
                 GENERIC_WRITE.0,
             )
             .map_err(failure)?;
-        write_png(&factory, &stream, image)
+        let jpg = path
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("jpg") || s.eq_ignore_ascii_case("jpeg"));
+        write_image(&factory, &stream, image, jpg)
     }
 }
 
@@ -335,16 +367,28 @@ pub(super) fn png_stream(image: &Image) -> Result<IStream> {
                 .map_err(failure)?;
         let stream =
             StructuredStorage::CreateStreamOnHGlobal(HGLOBAL::default(), true).map_err(failure)?;
-        write_png(&factory, &stream, image)?;
+        write_image(&factory, &stream, image, false)?;
         stream.Seek(0, STREAM_SEEK_SET, None).map_err(failure)?;
         Ok(stream)
     }
 }
 
-fn write_png(factory: &IWICImagingFactory, stream: &IStream, image: &Image) -> Result<()> {
+fn write_image(
+    factory: &IWICImagingFactory,
+    stream: &IStream,
+    image: &Image,
+    jpeg: bool,
+) -> Result<()> {
     unsafe {
         let encoder = factory
-            .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
+            .CreateEncoder(
+                if jpeg {
+                    &GUID_ContainerFormatJpeg
+                } else {
+                    &GUID_ContainerFormatPng
+                },
+                std::ptr::null(),
+            )
             .map_err(failure)?;
         encoder
             .Initialize(stream, WICBitmapEncoderNoCache)
@@ -354,19 +398,52 @@ fn write_png(factory: &IWICImagingFactory, stream: &IStream, image: &Image) -> R
         encoder
             .CreateNewFrame(&mut frame, &mut properties)
             .map_err(failure)?;
-        let frame = frame.ok_or("无法创建 PNG 图像")?;
+        let frame = frame.ok_or("无法创建图像")?;
+        if jpeg {
+            use windows::Win32::System::Variant::*;
+            let name = HSTRING::from("ImageQuality");
+            let prop = StructuredStorage::PROPBAG2 {
+                pstrName: windows::core::PWSTR(name.as_ptr().cast_mut()),
+                vt: VT_R4,
+                ..Default::default()
+            };
+            let value = VARIANT::from(quality());
+            properties
+                .as_ref()
+                .ok_or("JPEG 编码器无法设置质量")?
+                .Write(1, &prop, &value)
+                .map_err(failure)?;
+        }
         frame.Initialize(properties.as_ref()).map_err(failure)?;
         frame
             .SetSize(image.width as u32, image.height as u32)
             .map_err(failure)?;
-        let mut format = GUID_WICPixelFormat32bppBGRA;
+        let expected = if jpeg {
+            GUID_WICPixelFormat24bppBGR
+        } else {
+            GUID_WICPixelFormat32bppBGRA
+        };
+        let mut format = expected;
         frame.SetPixelFormat(&mut format).map_err(failure)?;
-        if format != GUID_WICPixelFormat32bppBGRA {
-            return Err("PNG 编码器不支持当前像素格式".into());
+        if format != expected {
+            return Err("不支持的图片格式".into());
         }
-        frame
-            .WritePixels(image.height as u32, image.width as u32 * 4, &image.pixels)
-            .map_err(failure)?;
+        if jpeg {
+            let bgr: Vec<_> = image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|c| c[..3].iter().copied())
+                .collect();
+            frame
+                .WritePixels(image.height as u32, image.width as u32 * 3, &bgr)
+                .map_err(failure)?;
+        } else {
+            frame
+                .WritePixels(image.height as u32, image.width as u32 * 4, &image.pixels)
+                .map_err(failure)?;
+        }
         frame.Commit().map_err(failure)?;
         encoder.Commit().map_err(failure)
     }
@@ -470,5 +547,38 @@ mod tests {
         );
         assert_eq!(image.color(1, 0), Some((6, 5, 4)));
         assert_eq!(image.color(-1, 0), None);
+    }
+}
+
+#[test]
+fn jpeg_quality_and_png_signature() {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+    }
+    let image = Image {
+        width: 64,
+        height: 64,
+        pixels: (0..4096u32)
+            .flat_map(|i| [(i * 23) as u8, (i * 127) as u8, (i * 17) as u8, 255])
+            .collect(),
+    };
+    let dir = std::env::temp_dir();
+    let mut sizes = Vec::new();
+    for (ext, q) in [("jpg", 40), ("jpg", 95), ("png", 95)] {
+        configure(&serde_json::json!({"quality":q}).to_string());
+        let path = dir.join(format!("bupo-encode-{}-{q}.{ext}", std::process::id()));
+        save_png(&path, &image).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert!(bytes.starts_with(if ext == "jpg" {
+            &[255, 216]
+        } else {
+            &[137, 80]
+        }));
+        sizes.push(bytes.len());
+    }
+    assert!(sizes[0] < sizes[1]);
+    unsafe {
+        CoUninitialize();
     }
 }

@@ -213,10 +213,14 @@ impl Painter {
         area: Area,
         size: f32,
         ink: Color,
-        _icon: bool,
+        icon: bool,
         left: bool,
     ) -> Result<()> {
-        let family = "Microsoft YaHei UI";
+        let family = if icon {
+            "Segoe MDL2 Assets"
+        } else {
+            "Microsoft YaHei UI"
+        };
         unsafe {
             let format = self.fonts.CreateTextFormat(
                 &HSTRING::from(family),
@@ -678,12 +682,15 @@ impl Painter {
                 }
                 Action::Thickness(i) => self.dot(a.center(), (WIDTHS[i] as f32 / 2. + 0.75) * s, c),
                 _ => {
-                    let compact = if matches!(action, Action::Hex | Action::Rgb | Action::Both) {
-                        glyph.to_owned()
-                    } else {
-                        label.chars().take(2).collect()
-                    };
-                    self.text(&compact, a, 12. * s, c, false, false)?;
+                    let symbol = !matches!(action, Action::Hex | Action::Rgb | Action::Both);
+                    self.text(
+                        glyph,
+                        a,
+                        if symbol { 18. * s } else { 12. * s },
+                        c,
+                        symbol,
+                        false,
+                    )?;
                 }
             }
         }

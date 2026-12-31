@@ -28,10 +28,6 @@ name = "screenshot"
 path = "plugins/screenshot/main.rs"
 
 [[bin]]
-name = "year-progress"
-path = "plugins/year-progress/main.rs"
-
-[[bin]]
 name = "disk-space"
 path = "plugins/disk-space/main.rs"
 
@@ -40,13 +36,9 @@ name = "memory"
 path = "plugins/memory/main.rs"
 
 [[bin]]
-name = "uptime"
-path = "plugins/uptime/main.rs"
-
-[[bin]]
-name = "utc-clock"
-path = "plugins/utc-clock/main.rs"
-
-[[bin]]
 name="cpu"
 path="plugins/cpu/main.rs"
+
+[[bin]]
+name="weather"
+path="plugins/weather/main.rs"

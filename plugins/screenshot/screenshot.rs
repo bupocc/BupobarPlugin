@@ -70,7 +70,7 @@ impl Entry {
     pub(super) fn canvas(&self, desktop: Area) -> Result<(Image, Area)> {
         if !desktop.valid() || self.area.width > desktop.width || self.area.height > desktop.height
         {
-            return Err("当前屏幕放不下原图，请另存 PNG 或恢复原显示器布局".into());
+            return Err("当前屏幕放不下原图，请另存图片 或恢复原显示器布局".into());
         }
         let source = self.area.fit(desktop).offset(-desktop.x, -desktop.y);
         let mut image = Image {
@@ -147,7 +147,7 @@ impl Plugin {
         }
         if entry.bytes() > BUDGET {
             return if explicit {
-                Err("截图超过暂存内存上限，请另存 PNG".into())
+                Err("截图超过暂存内存上限，请另存图片".into())
             } else {
                 Ok(())
             };
@@ -214,7 +214,7 @@ fn dismiss() {
 
 pub(super) fn start(saved: Option<Entry>) -> Result<()> {
     if !with_plugin(|p| p.enabled) {
-        return Err("请在「设置 → 控制中心」启用截图插件".into());
+        return Err("请在「管理组件」启用截图组件".into());
     }
     dismiss();
     selection::open(Selection::Screenshot, saved)
@@ -275,7 +275,7 @@ pub(super) fn run(command: Command) -> Result<()> {
         Save => {
             if let Some(path) = capture::save_path(hwnd, false)? {
                 capture::save_png(&path, &entry.image)?;
-                with_plugin(|p| p.status = Some("已保存 PNG".into()));
+                with_plugin(|p| p.status = Some("已保存图片".into()));
             }
         }
         Remove => with_plugin(|p| {
@@ -348,7 +348,7 @@ mod tests {
             let area = p.rect(0, 0, WIDTH, HEIGHT);
             let canvas = render::Canvas::new(area).unwrap();
             p.paint(canvas.dc, &painter).unwrap();
-            assert_eq!(p.controls().len(), 2);
+            assert_eq!(p.controls().len(), 1);
             for i in 0..LIMIT {
                 p.append(
                     Entry::new(
@@ -397,7 +397,7 @@ mod tests {
             ed.selected = Some(area);
             ed.color = 7;
             ed.thickness = 3;
-            ed.add_text((95, 84), "BupoBar   /   截图插件", 1.5);
+            ed.add_text((95, 84), "BupoBar   /   截图组件", 1.5);
             ed.thickness = 1;
             ed.add_text((100, 197), "暂存、回看与拖拽分享", 1.5);
             ed.color = 4;

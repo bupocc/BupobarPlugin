@@ -7,21 +7,21 @@
       "description": "截取区域、标注、贴图和暂存",
       "author": "BupoBar",
       "metric": "screenshot",
-      "version": "2.1.0",
+      "version": "2.2.0",
       "type": "screenshot",
-      "sha256": "03d33374b27f340188c50f38a0cc5c1ff5f46655af154aa57bfa0994530d4ae2",
-      "size": 374784
+      "sha256": "1f13fe4b3996ff40632512c7b159a674e47e584f78daa61d18a03c87ac10eb48",
+      "size": 420352
     },
     {
-      "id": "year-progress",
-      "name": "年度进度",
-      "description": "查看今年的进度和剩余天数",
+      "id": "weather",
+      "name": "天气",
+      "description": "当前天气、逐小时气温和七日预报",
       "author": "BupoBar",
-      "metric": "year",
-      "version": "2.0.0",
+      "metric": "weather",
       "type": "indicator",
-      "sha256": "48907ae3cd007271a63e8844da5b76aafaa1608dbc2c534a26f6c456f6ba17f3",
-      "size": 131072
+      "version": "2.2.0",
+      "sha256": "1708b8f7b69a8d6704a50e13f43f767aea1023dc0a04f73771716cbd67c5a37e",
+      "size": 212992
     },
     {
       "id": "disk-space",
@@ -55,28 +55,6 @@
       "type": "indicator",
       "sha256": "106955d347a116b377672672bd7490229f6024a03bb66eb0b4995d341d0cd1d3",
       "size": 228352
-    },
-    {
-      "id": "uptime",
-      "name": "开机时长",
-      "description": "自上次系统启动以来的时长",
-      "author": "BupoBar",
-      "metric": "uptime",
-      "version": "2.0.0",
-      "type": "indicator",
-      "sha256": "993b7b73b6067ea2be945cc7a78e2da726ea13220e85b8dfd2acfa412d19b23c",
-      "size": 130560
-    },
-    {
-      "id": "utc-clock",
-      "name": "世界时钟",
-      "description": "对照本地时间查看 UTC 时间",
-      "author": "BupoBar",
-      "metric": "utc",
-      "version": "2.0.0",
-      "type": "indicator",
-      "sha256": "221623fcbd85a9769115fd0ccea2fd46d6c08265c52dae2541c9a94158478b31",
-      "size": 130560
     }
   ]
 }

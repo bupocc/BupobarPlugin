@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "year-progress",
+      "version": "1.0.0",
+      "name": "年度进度",
+      "author": "BupoBar",
+      "description": "查看今年的进度和剩余天数",
+      "metric": "year",
+      "format": "今年 {value}"
+    },
+    {
+      "id": "disk-space",
+      "version": "1.0.0",
+      "name": "磁盘空间",
+      "author": "BupoBar",
+      "description": "显示 C 盘当前可用空间",
+      "metric": "disk",
+      "format": "C 盘可用 {value}"
+    },
+    {
+      "id": "memory",
+      "version": "1.0.0",
+      "name": "内存占用",
+      "author": "BupoBar",
+      "description": "查看物理内存使用率",
+      "metric": "memory",
+      "format": "内存占用 {value}"
+    },
+    {
+      "id": "uptime",
+      "version": "1.0.0",
+      "name": "开机时长",
+      "author": "BupoBar",
+      "description": "自上次系统启动以来的时长",
+      "metric": "uptime",
+      "format": "已运行 {value}"
+    },
+    {
+      "id": "utc-clock",
+      "version": "1.0.0",
+      "name": "世界时钟",
+      "author": "BupoBar",
+      "description": "对照本地时间查看 UTC 时间",
+      "metric": "utc",
+      "format": "UTC {value}"
+    }
+  ]
+}

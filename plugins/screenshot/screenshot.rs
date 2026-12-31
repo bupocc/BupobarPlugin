@@ -13,6 +13,16 @@ impl Entry {
     pub(super) fn new(area: Area, image: Rc<Image>) -> Self {
         Self { area, image }
     }
+    pub(super) fn workspace(&self, desktop: Area) -> Area {
+        let a = self.area.fit(desktop);
+        Area {
+            x: a.center().0 - (a.width + 1200) / 2,
+            y: a.y - 420,
+            width: (a.width + 1200).min(desktop.width),
+            height: (a.height + 840).min(desktop.height),
+        }
+        .fit(desktop)
+    }
     pub(super) fn canvas(&self, desktop: Area) -> Result<(Image, Area)> {
         if !desktop.valid() || self.area.width > desktop.width || self.area.height > desktop.height
         {

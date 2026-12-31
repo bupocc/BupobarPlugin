@@ -39,3 +39,7 @@ pub fn current() -> Theme {
         palette: Palette { accent },
     }
 }
+pub fn tone(index: usize, default: u32) -> Color {
+    serde_json::from_value::<[u8; 3]>(crate::capture::option("theme")[index].clone())
+        .map_or(Color::rgb(default), |[r, g, b]| Color { r, g, b })
+}

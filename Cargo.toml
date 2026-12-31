@@ -9,7 +9,7 @@ autobins = false
 serde_json = "1"
 windows-numerics = "=0.3.1"
 windows = { version = "=0.62.2", features = [
-    "Media_Control","ApplicationModel_DataTransfer","Storage_Streams","Graphics_Imaging","Win32_System_WinRT",
+    "Media_Ocr","Globalization","Win32_Media_MediaFoundation","Storage","Media_Control","ApplicationModel_DataTransfer","Storage_Streams","Graphics_Imaging","Win32_System_WinRT",
     "Win32_System_Performance","Win32_System_Diagnostics_ToolHelp","Win32_System_ProcessStatus","Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem",

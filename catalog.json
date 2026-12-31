@@ -4,13 +4,13 @@
     {
       "id": "screenshot",
       "name": "区域截图",
-      "description": "截取区域、标注、贴图和复制到剪贴板",
+      "description": "区域标注、贴图、长截图、GIF、MP4 与 OCR",
       "author": "BupoBar",
       "metric": "screenshot",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "type": "screenshot",
-      "sha256": "9e3ebd3cdb03eb9521a4b442d563ddfb79ab1df8e0c273c31ccab9f7a6ee042a",
-      "size": 416768
+      "sha256": "3508fb8675fca21d06facd378d4252cc91a3af007ebda55fa8dc61da8623490c",
+      "size": 501760
     },
     {
       "id": "weather",
@@ -70,13 +70,13 @@
     {
       "id": "clipboard",
       "name": "剪贴板",
-      "description": "搜索、收藏和复制 Windows 历史中的文本、代码与图片",
+      "description": "搜索并分组收藏文本、图片、链接和文件",
       "author": "BupoBar",
       "metric": "clipboard",
       "type": "indicator",
-      "version": "1.0.0",
-      "sha256": "f67afad7ac4f263e1d48d00057e2c475b9b9289ad5ad107a947046eab15112f0",
-      "size": 397312
+      "version": "1.1.0",
+      "sha256": "07de6a6120505b3e0adbdb6ab28cc8eb85df2158da52b55ca17899b6dac7c4ec",
+      "size": 432640
     },
     {
       "id": "player",

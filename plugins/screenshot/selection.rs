@@ -7,6 +7,7 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::{Controls::EM_SETLIMITTEXT, Input::Ime::GCS_COMPSTR};
 
+const PIN_EDITOR: PCWSTR = w!("BupoBar.PinnedImageEditor");
 struct SelectionWindow {
     mode: Selection,
     area: Area,
@@ -91,10 +92,20 @@ impl SelectionWindow {
     }
     fn preview(&self, dc: HDC) -> windows::core::Result<()> {
         let (monitor, scale) = self.monitor();
+        let mut preview = None;
+        if let Some((edit, point)) = self.edit {
+            let mut buf = [0; 513];
+            let n = unsafe { GetWindowTextW(edit, &mut buf) } as usize;
+            let mut text = String::from_utf16_lossy(&buf[..n]);
+            text.push('│');
+            let mut draft = self.editor.clone();
+            draft.add_text(point, &text, scale);
+            preview = Some(draft);
+        }
         self.painter.preview(
             dc,
             render::Preview {
-                editor: &self.editor,
+                editor: preview.as_ref().unwrap_or(&self.editor),
                 image: &self.image,
                 mode: self.mode,
                 monitor,
@@ -186,9 +197,20 @@ fn open_document(
         }
         return Ok(());
     }
-    register(SELECT_CLASS, Some(selection_proc), IDC_CROSS)?;
+    register(
+        if pin.is_some() {
+            PIN_EDITOR
+        } else {
+            SELECT_CLASS
+        },
+        Some(selection_proc),
+        IDC_CROSS,
+    )?;
     let _ = unsafe { DwmFlush() };
-    let area = capture::desktop_area();
+    let desktop = capture::desktop_area();
+    let area = saved
+        .as_ref()
+        .map_or(desktop, |entry| entry.workspace(desktop));
     let bounds = area.offset(-area.x, -area.y);
     let mut windows: Vec<Area> = vec![];
     let (image, source) = if let Some(entry) = &saved {
@@ -239,6 +261,7 @@ fn open_document(
     if let Some(history) = history {
         editor = history.relocated(bounds, source);
     }
+    editor.pinned = pin.is_some();
     let painter = render::Painter::new(&image).map_err(|e| format!("无法准备截图编辑器：{e}"))?;
     show(SelectionWindow {
         mode,
@@ -265,7 +288,11 @@ fn show(context: SelectionWindow) -> Result<HWND> {
     unsafe {
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            SELECT_CLASS,
+            if context.pin.is_some() {
+                PIN_EDITOR
+            } else {
+                SELECT_CLASS
+            },
             w!("选择屏幕区域"),
             WS_POPUP | WS_CLIPCHILDREN,
             area.x,
@@ -329,6 +356,7 @@ fn finish_text(hwnd: HWND, commit: bool) {
                     .add_text(point, &String::from_utf16_lossy(&utf16[..len]), scale);
             }
         }
+        (*p).editor.editing = None;
         let _ = DestroyWindow(edit);
         let _ = SetFocus(Some(hwnd));
         let _ = InvalidateRect(Some(hwnd), None, false);
@@ -370,9 +398,9 @@ fn input_text(hwnd: HWND, anchor: Point) -> Result<()> {
             WINDOW_EX_STYLE::default(),
             w!("EDIT"),
             w!(""),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            field.x,
-            field.y,
+            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            -10000,
+            -10000,
             field.width,
             field.height,
             Some(hwnd),
@@ -387,6 +415,20 @@ fn input_text(hwnd: HWND, anchor: Point) -> Result<()> {
         (*p).edit = Some((edit, anchor));
         SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(512)), None);
 
+        if let Some(m) = (*p)
+            .editor
+            .editing
+            .and_then(|i| (*p).editor.marks.as_slice().get(i))
+        {
+            let v = HSTRING::from(m.text.as_str());
+            let _ = SetWindowTextW(edit, &v);
+            SendMessageW(
+                edit,
+                windows::Win32::UI::Controls::EM_SETSEL,
+                Some(WPARAM(0)),
+                Some(LPARAM(-1)),
+            );
+        }
         let _ = SetFocus(Some(edit));
     }
     Ok(())
@@ -399,20 +441,37 @@ fn sync_pin_region(hwnd: HWND) {
         return;
     }
     let a = ctx.editor.source;
+    let (monitor, scale) = ctx.monitor();
+    let px = |v: i32| (v as f32 * scale).round() as i32;
+    let bar = ctx.bar();
+    let hint = bar.as_ref().and_then(|b| {
+        let (_, cell) = b
+            .cells
+            .iter()
+            .find(|(_, r)| r.contains(ctx.editor.cursor))?;
+        let h = px(28);
+        let y = if b.rect.y - h - px(6) > monitor.y {
+            b.rect.y - h - px(6)
+        } else {
+            b.rect.bottom() + px(6)
+        };
+        let w = px(26 + render::hint_len(b.hit(cell.center())?) * 13);
+        Some(
+            Area {
+                x: cell.center().0 - w / 2,
+                y,
+                width: w,
+                height: h,
+            }
+            .fit(monitor),
+        )
+    });
     unsafe {
         let combined = CreateRectRgn(a.x - 1, a.y - 1, a.right() + 1, a.bottom() + 1);
-        for rect in ctx
-            .bar()
-            .map(|b| b.rect)
-            .into_iter()
-            .chain(ctx.edit.and_then(|(edit, _)| {
-                let mut r = RECT::default();
-                GetWindowRect(edit, &mut r).ok()?;
-                Some(Area::from_points(
-                    (r.left - ctx.area.x, r.top - ctx.area.y),
-                    (r.right - ctx.area.x, r.bottom - ctx.area.y),
-                ))
-            }))
+        for rect in bar
+            .iter()
+            .flat_map(|b| std::iter::once(b.primary).chain(b.detail).chain(b.colors))
+            .chain(hint)
         {
             let part =
                 CreateRoundRectRgn(rect.x, rect.y, rect.right() + 1, rect.bottom() + 1, 12, 12);
@@ -449,6 +508,8 @@ enum Effect {
     Input(Point),
     Capture,
     Close,
+    ClosePin,
+    Screen(Action, Area),
     Color(String),
     Record(Area),
     Export(Action),
@@ -464,8 +525,44 @@ impl SelectionWindow {
         match action {
             Cancel => return Effect::Close,
             Hex | Rgb | Both => self.color_format = action,
-            Pick(tool) => self.editor.switch_tool(tool),
-            Swatch(i) => self.editor.color = i,
+            Pick(tool) => {
+                self.editor.switch_tool(tool);
+                if tool == Tool::Mosaic {
+                    self.editor.style.blur = false;
+                } else if tool == Tool::Highlight {
+                    self.editor.style.opacity = 40;
+                }
+            }
+            ClosePin => return Effect::ClosePin,
+            Long | Gif | Record if self.mode == Selection::Screenshot => {
+                if let Some(a) = self.editor.selected {
+                    return Effect::Screen(action, a.offset(self.area.x, self.area.y));
+                }
+            }
+            Long | Gif => {}
+            Palette => self.editor.palette = !self.editor.palette,
+            Dash(i) => self.editor.style.dash = i,
+            ArrowKind(i) => self.editor.style.arrow = i,
+            Brush(i) => {
+                self.editor.switch_tool(Tool::Pencil);
+                self.editor.style.brush = i;
+            }
+            Opacity => {
+                let o = &mut self.editor.style.opacity;
+                *o = if *o <= 20 { 100 } else { *o - 20 };
+            }
+            Font => self.editor.style.font = (self.editor.style.font + 1) % 4,
+            Size(d) => self.editor.style.size = (self.editor.style.size + d * 2).clamp(8, 120),
+            Flag(bit) => self.editor.style.flags ^= bit,
+            Number(d) => self.editor.next = self.editor.next.saturating_add_signed(d).clamp(1, 999),
+            Blur => {
+                self.editor.switch_tool(Tool::Mosaic);
+                self.editor.style.blur = true;
+            }
+            Swatch(i) => {
+                self.editor.color = i;
+                self.editor.palette = false;
+            }
             Thickness(i) => self.editor.thickness = i,
             Undo => self.editor.undo(),
             Redo => self.editor.redo(),
@@ -485,7 +582,7 @@ impl SelectionWindow {
                     self.editor.selected = Some(area);
                 }
             }
-            Record | Copy | Save | Pin => {
+            Record | Copy | Save | Pin | Ocr | Translate => {
                 if self.mode == Selection::Color {
                     let (x, y) = self.editor.cursor;
                     if let Some(color) = self.image.color(x, y) {
@@ -513,6 +610,9 @@ impl SelectionWindow {
                 self.busy = true;
                 return Effect::Export(action);
             }
+        }
+        if matches!(action, Swatch(_) | Font | Size(_) | Flag(_)) {
+            self.editor.restyle();
         }
         Effect::None
     }
@@ -649,6 +749,20 @@ fn apply(hwnd: HWND, effect: Effect) {
             queue(Request::Record(area));
             return;
         }
+        Effect::ClosePin => {
+            if let Some(p) = live(hwnd)
+                && let Some(pin) = unsafe { (*p).pin.take() }
+            {
+                close(pin);
+            }
+            close(hwnd);
+            return;
+        }
+        Effect::Screen(action, area) => {
+            close(hwnd);
+            queue(Request::Screen(action, area));
+            return;
+        }
         Effect::Close => {
             close(hwnd);
             return;
@@ -676,6 +790,10 @@ pub(super) fn output(hwnd: HWND, action: Action) -> Result<()> {
         .and_then(|image| {
             let image = std::rc::Rc::new(image);
             match action {
+                Action::Ocr | Action::Translate => {
+                    extras::recognize(hwnd, &image, action == Action::Translate)?;
+                    return Ok(false);
+                }
                 Action::Copy => capture::copy_image(hwnd, &image)?,
                 Action::Save => {
                     let Some(path) = capture::save_path(hwnd, false)? else {
@@ -743,6 +861,7 @@ unsafe extern "system" fn selection_proc(
                 drop(Box::from_raw(p));
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             }
+            WM_COMMAND if (wparam.0 >> 16) == EN_CHANGE as usize => invalidate(hwnd),
             WM_ERASEBKGND => return LRESULT(1),
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
@@ -809,8 +928,12 @@ unsafe extern "system" fn selection_proc(
             WM_LBUTTONUP if (*p).editor.dragging() => {
                 let point = mouse_point(lparam);
                 let window = (*p).window_at(point);
+                let edit = (*p).editor.edit_target(point);
                 (*p).editor.end(point, window);
                 let _ = ReleaseCapture();
+                if let Some(anchor) = edit {
+                    apply(hwnd, Effect::Input(anchor));
+                }
                 invalidate(hwnd);
             }
             WM_CAPTURECHANGED | WM_CANCELMODE if (*p).editor.dragging() => {

@@ -324,3 +324,32 @@ fn live_pin_toolbar_and_undo_with_synthetic_crop() {
         let _ = DestroyWindow(hwnd);
     }
 }
+
+#[test]
+fn editing_and_moving_existing_annotations() {
+    let mut ctx = fixture(Selection::Screenshot);
+    ctx.editor.selected = Some(Area::from_points((100, 100), (900, 500)));
+    ctx.activate(Action::Pick(Tool::Text));
+    assert!(ctx.bar().unwrap().colors.is_none());
+    ctx.activate(Action::Palette);
+    assert!(ctx.bar().unwrap().colors.is_some());
+    ctx.activate(Action::Swatch(3));
+    ctx.editor.add_text((200, 220), "原文", 1.);
+    ctx.editor.begin((202, 222), 1.).unwrap();
+    assert_eq!(ctx.editor.edit_target((202, 222)), Some((200, 220)));
+    ctx.editor.end((202, 222), None);
+    ctx.editor.add_text((200, 220), "新文字", 1.);
+    ctx.activate(Action::Flag(1));
+    assert_eq!(ctx.editor.marks.len(), 1);
+    assert_eq!(ctx.editor.marks[0].style.flags, 1);
+    ctx.editor.begin((203, 223), 1.).unwrap();
+    ctx.editor.end((250, 260), None);
+    assert_eq!(ctx.editor.marks[0].start, (247, 257));
+    ctx.activate(Action::Pick(Tool::Step));
+    ctx.activate(Action::Number(4));
+    ctx.editor.begin((400, 220), 1.).unwrap();
+    ctx.editor.begin((400, 220), 1.).unwrap();
+    ctx.editor.end((470, 273), None);
+    assert_eq!(ctx.editor.marks[1].text, "5");
+    assert_eq!(ctx.editor.marks[1].start, (470, 273));
+}

@@ -51,7 +51,6 @@ fn bounds(x: i32, y: i32, width: i32, height: i32) -> Area {
 }
 const WHITE: Color = Color::rgb(0xffffff);
 const BLACK: Color = Color::rgb(0x000000);
-const FRAME: Color = Color::rgb(0x07bc71);
 
 impl Painter {
     pub fn new(image: &Image) -> Result<Self> {
@@ -228,6 +227,30 @@ impl Painter {
 }
 
 impl Painter {
+    fn stroke(&self, a: Point, b: Point, w: f32, c: Color, dash: u8) {
+        if dash == 0 {
+            self.line(a, b, w, c);
+            return;
+        }
+        let (dx, dy) = ((b.0 - a.0) as f32, (b.1 - a.1) as f32);
+        let length = dx.hypot(dy).max(1.);
+        let point = |t: f32| {
+            (
+                a.0 + (dx * t / length).round() as i32,
+                a.1 + (dy * t / length).round() as i32,
+            )
+        };
+        let mut t = 0.;
+        while t < length {
+            if dash == 1 {
+                self.line(point(t), point((t + w * 3.).min(length)), w, c);
+                t += w * 5.;
+            } else {
+                self.dot(point(t), w / 2., c);
+                t += w * 2.5;
+            }
+        }
+    }
     fn annotations(&self, editor: &Editor, image: &Image, crop: Area, offset: Point) -> Result<()> {
         let marks = || editor.marks.iter().chain(editor.drawing());
         let blocks: Vec<_> = marks()
@@ -248,45 +271,83 @@ impl Painter {
                 let c = Color::rgb(m.color);
                 let w = m.width as f32;
                 match m.tool {
-                    Tool::Rect => self.outline(shape, w, c),
-                    Tool::Ellipse => unsafe {
-                        self.target.DrawEllipse(
-                            &D2D1_ELLIPSE {
-                                point: Vector2 {
-                                    X: (a.0 + b.0) as f32 / 2.,
-                                    Y: (a.1 + b.1) as f32 / 2.,
-                                },
-                                radiusX: shape.width as f32 / 2.,
-                                radiusY: shape.height as f32 / 2.,
-                            },
-                            self.ink(c, 1.),
-                            w,
-                            None,
-                        );
-                    },
+                    Tool::Rect | Tool::Ellipse | Tool::Triangle | Tool::Star | Tool::Line => {
+                        let (x, y, r, d) = (shape.x, shape.y, shape.right(), shape.bottom());
+                        let points = match m.tool {
+                            Tool::Line => vec![a, b],
+                            Tool::Rect => vec![(x, y), (r, y), (r, d), (x, d), (x, y)],
+                            Tool::Triangle => {
+                                vec![((x + r) / 2, y), (r, d), (x, d), ((x + r) / 2, y)]
+                            }
+                            _ => {
+                                let n = if m.tool == Tool::Star { 10 } else { 96 };
+                                (0..=n)
+                                    .map(|i| {
+                                        let angle = std::f32::consts::TAU * i as f32 / n as f32;
+                                        let k = if n == 10 && i % 2 == 1 { 0.225 } else { 0.5 };
+                                        (
+                                            (x + r) / 2
+                                                + (shape.width as f32 * k * angle.sin()) as i32,
+                                            (y + d) / 2
+                                                - (shape.height as f32 * k * angle.cos()) as i32,
+                                        )
+                                    })
+                                    .collect()
+                            }
+                        };
+                        for (i, pair) in points.windows(2).enumerate() {
+                            if m.tool == Tool::Ellipse && m.style.dash != 0 {
+                                if i % 6 < if m.style.dash == 1 { 4 } else { 1 } {
+                                    self.line(pair[0], pair[1], w, c);
+                                }
+                            } else {
+                                self.stroke(pair[0], pair[1], w, c, m.style.dash);
+                            }
+                        }
+                    }
                     Tool::Pencil => {
-                        for &point in &m.points {
-                            self.dot(translate(point), w / 2., c);
+                        let width = if m.style.brush == 0 { w } else { w * 3. };
+                        let alpha = m.style.opacity as f32 / 100.;
+                        if m.points.len() == 1 {
+                            self.fill(bounds(a.0, a.1, width as i32, width as i32), c, alpha);
                         }
                         for pair in m.points.windows(2) {
-                            self.line(translate(pair[0]), translate(pair[1]), w, c);
+                            unsafe {
+                                self.target.DrawLine(
+                                    pos(translate(pair[0])),
+                                    pos(translate(pair[1])),
+                                    self.ink(c, alpha),
+                                    width,
+                                    None,
+                                );
+                            }
+                            if alpha >= 1. {
+                                self.dot(translate(pair[1]), width / 2., c);
+                            }
                         }
                     }
                     Tool::Arrow => {
-                        let (dx, dy) = ((b.0 - a.0) as f32, (b.1 - a.1) as f32);
-                        let length = dx.hypot(dy).max(1.);
-                        let factor = (4.5 * w).max(12.).min(length * 0.65) / length;
-                        self.line(a, b, w, c);
-                        for side in [-0.5, 0.5] {
-                            let wing = (
-                                (b.0 as f32 - (dx - dy * side) * factor).round() as i32,
-                                (b.1 as f32 - (dy + dx * side) * factor).round() as i32,
-                            );
-                            self.line(wing, b, w, c);
+                        self.stroke(a, b, w, c, m.style.dash);
+                        let head = |a: Point, b: Point| {
+                            let (dx, dy) = ((b.0 - a.0) as f32, (b.1 - a.1) as f32);
+                            let length = dx.hypot(dy).max(1.);
+                            let factor = (4.5 * w).max(12.).min(length * 0.55) / length;
+                            let n = if m.style.arrow == 2 { 40 } else { 1 };
+                            for i in 0..=n {
+                                let side = i as f32 / n as f32 - 0.5;
+                                let wing = (
+                                    (b.0 as f32 - (dx - dy * side) * factor).round() as i32,
+                                    (b.1 as f32 - (dy + dx * side) * factor).round() as i32,
+                                );
+                                self.line(wing, b, w, c);
+                            }
+                        };
+                        head(a, b);
+                        if m.style.arrow == 1 {
+                            head(b, a);
                         }
-                        self.dot(b, w / 2., c);
                     }
-                    Tool::Highlight => self.fill(shape, c, 0.38),
+                    Tool::Highlight => self.fill(shape, c, m.style.opacity as f32 / 100.),
                     Tool::Mosaic => self.mosaic(m, crop, image, offset, &blocks)?,
                     Tool::Step => {
                         let radius = (w + 10. * m.scale).max(13. * m.scale).round() as i32;
@@ -314,7 +375,53 @@ impl Painter {
                             (crop.right() - m.start.0).max(1),
                             (crop.bottom() - m.start.1).max(1),
                         );
-                        self.text(&m.text, area, 14. * m.scale + 2. * w, c, false, true)?;
+                        unsafe {
+                            let style = m.style;
+                            let font = self.fonts.CreateTextFormat(
+                                &HSTRING::from(
+                                    ["Microsoft YaHei UI", "SimSun", "SimHei", "Consolas"]
+                                        [style.font],
+                                ),
+                                None,
+                                if style.flags & 1 != 0 {
+                                    DWRITE_FONT_WEIGHT_BOLD
+                                } else {
+                                    DWRITE_FONT_WEIGHT_NORMAL
+                                },
+                                if style.flags & 2 != 0 {
+                                    DWRITE_FONT_STYLE_ITALIC
+                                } else {
+                                    DWRITE_FONT_STYLE_NORMAL
+                                },
+                                DWRITE_FONT_STRETCH_NORMAL,
+                                style.size as f32 * m.scale,
+                                w!("zh-CN"),
+                            )?;
+                            let text = m.text.encode_utf16().collect::<Vec<_>>();
+                            if !text.is_empty() {
+                                let layout = self.fonts.CreateTextLayout(
+                                    &text,
+                                    &font,
+                                    area.width as f32,
+                                    area.height as f32,
+                                )?;
+                                if style.flags & 4 != 0 {
+                                    layout.SetUnderline(
+                                        true,
+                                        DWRITE_TEXT_RANGE {
+                                            startPosition: 0,
+                                            length: text.len() as u32,
+                                        },
+                                    )?;
+                                }
+                                self.target.DrawTextLayout(
+                                    pos(a),
+                                    &layout,
+                                    self.ink(c, 1.),
+                                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                                );
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -391,7 +498,11 @@ impl Painter {
                 &bitmap,
                 Some(&rect(dest)),
                 1.,
-                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                if m.style.blur {
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
+                } else {
+                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+                },
                 None,
             );
             self.target.PopAxisAlignedClip();
@@ -582,9 +693,12 @@ impl Painter {
     fn toolbar(&self, bar: &Bar, info: &Preview<'_>) -> Result<()> {
         let s = info.scale;
         let px = |v: i32| (v as f32 * s).round() as i32;
-        let card = WHITE;
+        let card = dialog_theme::tone(1, 0xffffff);
         let shrink = |a: Area, p: i32| bounds(a.x + p, a.y + p, a.width - 2 * p, a.height - 2 * p);
-        for box_area in std::iter::once(bar.primary).chain(bar.detail) {
+        for box_area in std::iter::once(bar.primary)
+            .chain(bar.detail)
+            .chain(bar.colors)
+        {
             self.rounded(
                 shrink(box_area.offset(0, px(2)), -px(1)),
                 9. * s,
@@ -606,35 +720,32 @@ impl Painter {
                     Color::rgb(0xe6e8ea),
                 );
             }
-            let primary = matches!(action, Action::Copy | Action::Record);
+            let primary = matches!(action, Action::Copy)
+                || (action == Action::Record && info.mode == Selection::Record);
             let c = if primary {
-                self.rounded(shrink(a, px(1)), 6. * s, FRAME, 1.);
-                WHITE
+                self.rounded(
+                    shrink(a, px(1)),
+                    6. * s,
+                    dialog_theme::current().palette.accent,
+                    1.,
+                );
+                dialog_theme::tone(4, 0xffffff)
             } else if !enabled {
                 Color::rgb(0xc4c9cb)
             } else if active || hot {
-                self.rounded(shrink(a, px(1)), 6. * s, Color::rgb(0xe1f7ed), 1.);
-                Color::rgb(0x009857)
+                self.rounded(
+                    shrink(a, px(1)),
+                    6. * s,
+                    dialog_theme::tone(5, 0xe1f7ed),
+                    1.,
+                );
+                dialog_theme::tone(6, 0x009857)
             } else {
-                Color::rgb(0x263238)
+                dialog_theme::tone(7, 0x263238)
             };
-            let (glyph, label) = action.label();
+            let (glyph, _) = action.label();
             if hot && !glyph.is_empty() {
-                let hint = match action {
-                    Action::Undo => "撤销  Ctrl+Z",
-                    Action::Redo => "重做  Ctrl+Y",
-                    Action::Copy => "复制截图  Enter",
-                    Action::Save => "保存图片  Ctrl+S",
-                    Action::Pin => "贴到屏幕  Ctrl+P",
-                    Action::Cancel => "取消  Esc",
-                    Action::Monitor => "当前屏幕  Ctrl+M",
-                    Action::All => "全部屏幕  Ctrl+A",
-                    Action::Last => "上次选区  Ctrl+L",
-                    Action::Pick(Tool::Move) => "方向键移动 · Ctrl + 方向键调整大小",
-                    Action::Pick(Tool::Mosaic) => "马赛克 · 敏感信息请用实色遮挡",
-                    Action::Record => "录制选区  Enter",
-                    _ => label,
-                };
+                let hint = hint_label(action);
                 hover = Some((a, hint));
             }
             match action {
@@ -656,22 +767,45 @@ impl Painter {
                         }
                     }
                 }
+                Action::Palette => {
+                    self.dot(a.center(), 8. * s, Color::rgb(COLORS[info.editor.color]))
+                }
                 Action::Swatch(i) => {
                     self.dot(
                         a.center(),
                         10. * s,
-                        if active { FRAME } else { Color::rgb(0xdce0e3) },
+                        if active {
+                            dialog_theme::current().palette.accent
+                        } else {
+                            Color::rgb(0xdce0e3)
+                        },
                     );
                     self.dot(a.center(), 9. * s, card);
                     self.dot(a.center(), 8. * s, Color::rgb(COLORS[i]));
                 }
                 Action::Thickness(i) => self.dot(a.center(), (WIDTHS[i] as f32 / 2. + 0.75) * s, c),
                 _ => {
-                    let symbol = !matches!(action, Action::Hex | Action::Rgb | Action::Both);
+                    let symbol =
+                        glyph.starts_with(|c: char| ('\u{e000}'..='\u{f8ff}').contains(&c));
+                    let custom = match action {
+                        Action::Number(0) => Some(info.editor.next.to_string()),
+                        Action::Opacity => Some(format!("{}%", info.editor.style.opacity)),
+                        Action::Font => {
+                            Some(["雅黑", "宋体", "黑体", "等宽"][info.editor.style.font].into())
+                        }
+                        _ => None,
+                    };
+                    let glyph = custom.as_deref().unwrap_or(glyph);
                     self.text(
                         glyph,
                         a,
-                        if symbol { 16. * s } else { 12. * s },
+                        if symbol {
+                            16. * s
+                        } else if action == Action::Opacity {
+                            10. * s
+                        } else {
+                            12. * s
+                        },
                         c,
                         symbol,
                         false,
@@ -713,11 +847,11 @@ impl Painter {
                     if ed.selected.is_some() {
                         self.annotations(ed, info.image, area, (0, 0))?;
                     }
-                    self.outline(area, 2. * s, FRAME);
+                    self.outline(area, 2. * s, dialog_theme::current().palette.accent);
                     if ed.selected.is_some() && ed.drawing().is_none() {
                         for (p, _) in area.handles() {
                             self.dot(p, 4.5 * s, WHITE);
-                            self.dot(p, 3. * s, FRAME);
+                            self.dot(p, 3. * s, dialog_theme::current().palette.accent);
                         }
                     }
                     let size = if info.mode == Selection::Record && area.even().valid() {
@@ -786,6 +920,27 @@ impl Painter {
             Ok(())
         })
     }
+}
+
+fn hint_label(action: Action) -> &'static str {
+    match action {
+        Action::Undo => "撤销  Ctrl+Z",
+        Action::Redo => "重做  Ctrl+Y",
+        Action::Copy => "复制截图  Enter",
+        Action::Save => "保存图片  Ctrl+S",
+        Action::Pin => "贴到屏幕  Ctrl+P",
+        Action::Cancel => "取消  Esc",
+        Action::Monitor => "当前屏幕  Ctrl+M",
+        Action::All => "全部屏幕  Ctrl+A",
+        Action::Last => "上次选区  Ctrl+L",
+        Action::Pick(Tool::Move) => "方向键移动 · Ctrl + 方向键调整大小",
+        Action::Pick(Tool::Mosaic) => "马赛克 · 敏感信息请用实色遮挡",
+        Action::Record => "录制选区  Enter",
+        _ => action.label().1,
+    }
+}
+pub(super) fn hint_len(action: Action) -> i32 {
+    hint_label(action).chars().count() as i32
 }
 
 #[cfg(test)]
@@ -888,7 +1043,7 @@ mod tests {
         ed.cursor = bar
             .cells
             .iter()
-            .find(|(a, _)| *a == Action::Pick(Tool::Block))
+            .find(|(a, _)| *a == Action::Pick(Tool::Mosaic))
             .unwrap()
             .1
             .center();

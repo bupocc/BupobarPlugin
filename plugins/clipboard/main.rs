@@ -34,25 +34,102 @@ struct Row {
     item: Option<ClipboardHistoryItem>,
 }
 fn kind(text: &str) -> usize {
-    if [
-        "fn ",
-        "git ",
-        "=>",
-        "const ",
-        "import ",
-        "def ",
-        "function ",
-        "SELECT ",
-        "</",
-        "let ",
-        "#include ",
-    ]
-    .iter()
-    .any(|s| text.contains(s))
+    let lower = text.trim_start().to_ascii_lowercase();
+    if ["https://", "http://", "ftp://", "mailto:", "www."]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
     {
         3
     } else {
         1
+    }
+}
+fn current_native() -> Option<Row> {
+    use windows::Win32::System::{DataExchange::*, Memory::*};
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseClipboard();
+            }
+        }
+    }
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let _guard = Guard;
+        let mut row = Row {
+            id: String::new(),
+            label: String::new(),
+            kind: 1,
+            picture: None,
+            item: None,
+        };
+        if let Ok(handle) = GetClipboardData(15) {
+            let h = HDROP(handle.0);
+            let count = DragQueryFileW(h, u32::MAX, None);
+            let mut buf = [0; 1024];
+            let n = DragQueryFileW(h, 0, Some(&mut buf)) as usize;
+            row.kind = 4;
+            row.label = format!(
+                "{} 个文件 · {}",
+                count,
+                String::from_utf16_lossy(&buf[..n.min(buf.len())])
+            );
+            return Some(row);
+        }
+        for format in [8, 13] {
+            let Ok(handle) = GetClipboardData(format) else {
+                continue;
+            };
+            let h = HGLOBAL(handle.0);
+            let n = GlobalSize(h);
+            let p = GlobalLock(h);
+            if p.is_null() {
+                continue;
+            }
+            if format == 13 {
+                let buf = std::slice::from_raw_parts(p.cast::<u16>(), (n / 2).min(4096));
+                row.label = String::from_utf16_lossy(
+                    &buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())],
+                );
+                row.kind = kind(&row.label);
+            } else if n >= 40 {
+                let hdr = std::ptr::read_unaligned(p.cast::<BITMAPINFOHEADER>());
+                row.kind = 2;
+                row.label = format!("图片   {} × {}", hdr.biWidth, hdr.biHeight.unsigned_abs());
+                let (w, h) = (hdr.biWidth as usize, hdr.biHeight.unsigned_abs() as usize);
+                let off = hdr.biSize as usize;
+                if w > 0
+                    && h > 0
+                    && w <= 32768
+                    && h <= 32768
+                    && hdr.biBitCount == 32
+                    && hdr.biCompression == 0
+                    && off + 4 * w * h <= n
+                {
+                    let raw = std::slice::from_raw_parts(p.cast::<u8>().add(off), 4 * w * h);
+                    let step = w.max(h).div_ceil(96);
+                    let mut pixels = Vec::new();
+                    for y in (0..h).step_by(step) {
+                        for x in (0..w).step_by(step) {
+                            let i = 4 * ((if hdr.biHeight < 0 { y } else { h - 1 - y }) * w + x);
+                            pixels.extend_from_slice(&raw[i..i + 4]);
+                        }
+                    }
+                    row.picture = Some(Thumb {
+                        w: w.div_ceil(step) as i32,
+                        h: h.div_ceil(step) as i32,
+                        pixels,
+                    });
+                }
+            }
+            let _ = GlobalUnlock(h);
+            if !row.label.is_empty() {
+                return Some(row);
+            }
+        }
+        None
     }
 }
 fn picture(view: &DataPackageView) -> Result<(String, Thumb)> {
@@ -97,6 +174,13 @@ fn entry(view: DataPackageView, item: Option<ClipboardHistoryItem>) -> Result<Op
         let (label, img) =
             picture(&view).map_or_else(|_| ("图片".into(), None), |(l, p)| (l, Some(p)));
         (2, label, img)
+    } else if view.Contains(&StandardDataFormats::StorageItems()?)? {
+        let files = view.GetStorageItemsAsync()?.join()?;
+        (
+            4,
+            format!("{} 个文件 · {}", files.Size()?, files.GetAt(0)?.Name()?),
+            None,
+        )
     } else if view.Contains(&StandardDataFormats::Text()?)? {
         let text = view.GetTextAsync()?.join()?.to_string();
         let label = text
@@ -140,10 +224,11 @@ fn load() -> Result<(Vec<Row>, String)> {
         }
     }
     // Large screenshots may exceed the Windows history item size limit.
-    if let Ok(view) = Clipboard::GetContent()
-        && (rows.is_empty() || view.Contains(&StandardDataFormats::Bitmap()?)?)
-        && let Ok(Some(current)) = entry(view, None)
-    {
+    if let Some(current) = current_native().or_else(|| {
+        Clipboard::GetContent()
+            .ok()
+            .and_then(|v| entry(v, None).ok().flatten())
+    }) {
         let duplicate = rows.first().is_some_and(|row| {
             row.label == current.label
                 && row.picture.as_ref().map(|p| &p.pixels)
@@ -160,6 +245,9 @@ struct State {
     rows: Vec<Row>,
     query: String,
     favorites: HashSet<String>,
+    groups: std::collections::HashMap<String, String>,
+    drag: Option<String>,
+    rename: Option<String>,
     stars: bool,
     filter: usize,
     offset: usize,
@@ -172,19 +260,38 @@ struct State {
     loading: bool,
 }
 impl State {
+    fn group(&mut self, from: String, to: String) {
+        let name = self
+            .groups
+            .get(&to)
+            .cloned()
+            .unwrap_or_else(|| format!("分组 {}", self.groups.len() + 1));
+        self.groups.insert(from, name.clone());
+        self.groups.insert(to, name.clone());
+        self.rename = Some(name);
+    }
     fn indices(&self) -> Vec<usize> {
         let query = self.query.to_lowercase();
-        self.rows
+        let mut result: Vec<_> = self
+            .rows
             .iter()
             .enumerate()
             .take(self.limit)
             .filter(|(_, r)| {
                 (!self.stars || self.favorites.contains(&r.id))
                     && (self.filter == 0 || r.kind == self.filter)
-                    && r.label.to_lowercase().contains(&query)
+                    && (r.label.to_lowercase().contains(&query)
+                        || self
+                            .groups
+                            .get(&r.id)
+                            .is_some_and(|v| v.to_lowercase().contains(&query)))
             })
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        if self.stars {
+            result.sort_by_key(|i| self.groups.get(&self.rows[*i].id));
+        }
+        result
     }
     fn color(&self, index: usize, default: u32) -> COLORREF {
         let [r, g, b] = self.theme.get(index).copied().unwrap_or([
@@ -288,8 +395,33 @@ impl State {
                 active,
             );
         }
-        label("搜索", 22, 87, 50, 27, 13, sub, false);
-        for (i, text) in ["全部", "文本", "图片", "代码"].iter().enumerate() {
+        fill(
+            16,
+            81,
+            360,
+            38,
+            if self.rename.is_some() {
+                accent
+            } else {
+                self.color(12, 0xdde1e9)
+            },
+        );
+        fill(17, 82, 358, 36, card);
+        label(
+            if self.rename.is_some() {
+                "组名"
+            } else {
+                "搜索"
+            },
+            29,
+            87,
+            43,
+            27,
+            13,
+            sub,
+            false,
+        );
+        for (i, text) in ["全部", "文本", "图片", "链接", "文件"].iter().enumerate() {
             let x = 16 + i as i32 * 57;
             if self.filter == i {
                 fill(x, 125, 52, 27, soft);
@@ -366,7 +498,7 @@ impl State {
                 }
             } else {
                 label(
-                    ["", "T", "图", "</>"][row.kind],
+                    ["", "T", "图", "↗", "文"][row.kind],
                     34,
                     y + 10,
                     32,
@@ -378,10 +510,14 @@ impl State {
             }
             label(&row.label, 77, y + 6, 202, 26, 14, fg, true);
             label(
-                ["", "文本", "图片", "代码"][row.kind],
+                &format!(
+                    "{}  {}",
+                    ["", "文本", "图片", "链接", "文件"][row.kind],
+                    self.groups.get(&row.id).map_or("", String::as_str)
+                ),
                 77,
                 y + 32,
-                64,
+                190,
                 20,
                 11,
                 sub,
@@ -466,7 +602,35 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     LPARAM(GetMessagePos() as isize),
                 );
             }
+            WM_CTLCOLOREDIT => {
+                let dc = HDC(wp.0 as *mut _);
+                let (fg, bg) = UI.with_borrow(|s| (s.color(7, 0x20212a), s.color(1, 0xffffff)));
+                SetTextColor(dc, fg);
+                SetBkColor(dc, bg);
+                SetDCBrushColor(dc, bg);
+                return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
+            }
+            WM_LBUTTONDOWN => {
+                let drag = UI.with_borrow(|s| {
+                    let y = ((lp.0 >> 16) as f32 / s.scale) as i32;
+                    if s.stars
+                        && (START..504).contains(&y)
+                        && ((lp.0 & 65535) as f32) < s.scale * 280.
+                    {
+                        s.indices()
+                            .get(s.offset + ((y - START) / ROW) as usize)
+                            .map(|&i| s.rows[i].id.clone())
+                    } else {
+                        None
+                    }
+                });
+                if drag.is_some() {
+                    UI.with_borrow_mut(|s| s.drag = drag);
+                    windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+                }
+            }
             WM_LBUTTONUP => {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
                 let _ = PostMessageW(Some(hwnd), CLICK, wp, lp);
             }
             WM_MOUSEWHEEL => {
@@ -482,6 +646,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let mut buf = [0; 512];
                 let n = GetWindowTextW(HWND(lp.0 as *mut _), &mut buf);
                 UI.with_borrow_mut(|s| {
+                    if s.rename.is_some() {
+                        return;
+                    }
                     s.query = String::from_utf16_lossy(&buf[..n as usize]);
                     s.offset = 0;
                     s.confirm = false;
@@ -500,6 +667,7 @@ fn click(hwnd: HWND, lp: LPARAM) {
     UI.with_borrow_mut(|s| {
         let x = ((lp.0 & 65535) as f32 / s.scale) as i32;
         let y = ((lp.0 >> 16) as f32 / s.scale) as i32;
+        let drag = s.drag.take();
         let confirm = std::mem::take(&mut s.confirm);
         match y {
             0..=43 if x > 340 => unsafe {
@@ -511,7 +679,7 @@ fn click(hwnd: HWND, lp: LPARAM) {
                 s.stars = x > 116;
                 s.offset = 0;
             }
-            121..=156 if (16..244).contains(&x) => {
+            121..=156 if (16..301).contains(&x) => {
                 s.filter = ((x - 16) / 57) as usize;
                 s.offset = 0;
             }
@@ -534,7 +702,18 @@ fn click(hwnd: HWND, lp: LPARAM) {
             START..=503 => {
                 if let Some(&i) = s.indices().get(s.offset + ((y - START) / ROW) as usize) {
                     let row = &s.rows[i];
-                    if x >= 328 && row.item.is_some() {
+                    if let Some(from) = drag
+                        && from != row.id
+                        && s.stars
+                    {
+                        s.group(from, row.id.clone());
+                    } else if s.stars
+                        && x < 270
+                        && (y - START) % ROW >= 32
+                        && s.groups.contains_key(&row.id)
+                    {
+                        s.rename = s.groups.get(&row.id).cloned();
+                    } else if x >= 328 && row.item.is_some() {
                         if !s.favorites.remove(&row.id) {
                             s.favorites.insert(row.id.clone());
                         }
@@ -577,6 +756,7 @@ fn click(hwnd: HWND, lp: LPARAM) {
             if ok {
                 s.rows.clear();
                 s.favorites.clear();
+                s.groups.clear();
                 s.offset = 0;
                 s.note = "已清空历史".into();
             } else {
@@ -616,6 +796,7 @@ fn run() -> Result<()> {
             }
         });
         let mut favorites = HashSet::new();
+        let mut groups = std::collections::HashMap::new();
         let mut limit = LIMIT;
         while let Ok(options) = commands.recv() {
             let opts: serde_json::Value = serde_json::from_str(&options).unwrap_or_default();
@@ -649,6 +830,7 @@ fn run() -> Result<()> {
             let y = y.max(work.top).min(work.bottom - px(HEIGHT));
             UI.set(State {
                 favorites,
+                groups,
                 limit,
                 scale,
                 theme: serde_json::from_value(opts["theme"].clone()).unwrap_or_default(),
@@ -707,6 +889,12 @@ fn run() -> Result<()> {
                 Some(WPARAM(font.0 as usize)),
                 Some(LPARAM(1)),
             );
+            SendMessageW(
+                edit,
+                windows::Win32::UI::Controls::EM_SETCUEBANNER,
+                Some(WPARAM(1)),
+                Some(LPARAM(w!("搜索剪贴板").as_ptr() as isize)),
+            );
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(edit));
@@ -714,10 +902,18 @@ fn run() -> Result<()> {
                 let (send, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     if RoInitialize(RO_INIT_MULTITHREADED).is_ok() {
-                        let _ = send.send(load().ok());
+                        let data = load().unwrap_or_else(|_| (vec![], "历史不可用".into()));
+                        let _ = send.send(Some(if data.0.is_empty() {
+                            (current_native().into_iter().collect(), data.1)
+                        } else {
+                            data
+                        }));
                         RoUninitialize();
                     } else {
-                        let _ = send.send(None);
+                        let _ = send.send(Some((
+                            current_native().into_iter().collect(),
+                            "当前内容".into(),
+                        )));
                     }
                 });
                 rx
@@ -729,7 +925,41 @@ fn run() -> Result<()> {
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 match msg.message {
                     DISMISS if msg.hwnd == hwnd => break,
-                    CLICK if msg.hwnd == hwnd => click(hwnd, msg.lParam),
+                    CLICK if msg.hwnd == hwnd => {
+                        click(hwnd, msg.lParam);
+                        if let Some(name) = UI.with_borrow(|s| s.rename.clone()) {
+                            let _ = SetWindowTextW(edit, &windows::core::HSTRING::from(name));
+                            let _ = SetFocus(Some(edit));
+                            SendMessageW(
+                                edit,
+                                windows::Win32::UI::Controls::EM_SETSEL,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(-1)),
+                            );
+                        }
+                    }
+                    WM_KEYDOWN
+                        if matches!(msg.wParam.0, 13 | 27)
+                            && UI.with_borrow(|s| s.rename.is_some()) =>
+                    {
+                        let mut buf = [0; 65];
+                        let n = GetWindowTextW(edit, &mut buf);
+                        let name = String::from_utf16_lossy(&buf[..n as usize]);
+                        UI.with_borrow_mut(|s| {
+                            if let Some(old) = s.rename.take()
+                                && msg.wParam.0 == 13
+                                && !name.trim().is_empty()
+                            {
+                                for v in s.groups.values_mut() {
+                                    if v == &old {
+                                        *v = name.trim().into();
+                                    }
+                                }
+                            }
+                        });
+                        let _ = SetWindowTextW(edit, w!(""));
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
                     WM_TIMER if msg.hwnd == hwnd => {
                         match commands.try_recv() {
                             Err(mpsc::TryRecvError::Disconnected) => break,
@@ -773,6 +1003,7 @@ fn run() -> Result<()> {
             let _ = DeleteObject(font.into());
             let old = UI.take();
             favorites = old.favorites;
+            groups = old.groups;
             limit = old.limit;
         }
     }
@@ -794,7 +1025,7 @@ fn filter_and_favorites_use_only_fixture_data() {
         limit: 25,
         ..Default::default()
     };
-    for label in ["你好", "git fetch", "const VALUE = 2"] {
+    for label in ["你好", "https://git.example", "http://example.net"] {
         state.rows.push(Row {
             id: label.into(),
             kind: kind(label),
@@ -809,7 +1040,7 @@ fn filter_and_favorites_use_only_fixture_data() {
     assert_eq!(state.indices(), [1]);
     state.stars = true;
     assert!(state.indices().is_empty());
-    state.favorites.insert("git fetch".into());
+    state.favorites.insert("https://git.example".into());
     assert_eq!(state.indices(), [1]);
 }
 
@@ -842,4 +1073,28 @@ fn native_preview_uses_fixture_only() {
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(dc);
     }
+}
+
+#[test]
+fn favorite_drop_groups_both_rows() {
+    let mut state = State {
+        stars: true,
+        scale: 1.,
+        limit: 25,
+        ..Default::default()
+    };
+    for name in ["a", "b"] {
+        state.favorites.insert(name.into());
+        state.rows.push(Row {
+            id: name.into(),
+            kind: 1,
+            label: name.into(),
+            item: None,
+            picture: None,
+        });
+    }
+    state.group("a".into(), "b".into());
+    let result = state;
+    assert_eq!(result.rename.as_deref(), Some("分组 1"));
+    assert_eq!(result.groups["a"], result.groups["b"]);
 }

@@ -3,6 +3,7 @@ mod capture;
 mod dialog_theme;
 mod displays;
 mod editor;
+mod extras;
 mod pin;
 mod render;
 mod screenshot;
@@ -38,6 +39,7 @@ enum Request {
     PinOutput(HWND, Action),
     EditPin(HWND),
     Record(Area),
+    Screen(Action, Area),
 }
 #[derive(Default)]
 struct Tools {
@@ -60,10 +62,8 @@ fn tick(host: HWND) {
             Request::PinOutput(hwnd, action) => pin::output(hwnd, action),
             Request::Color(text) => capture::copy_text(host, &text),
 
-            Request::Record(area) => Err(format!(
-                "请从控制中心录屏（{}×{}）",
-                area.width, area.height
-            )),
+            Request::Record(area) => extras::screen(Action::Record, area),
+            Request::Screen(action, area) => extras::screen(action, area),
         };
         if let Err(e) = result {
             report_error(&e)

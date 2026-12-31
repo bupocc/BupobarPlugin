@@ -99,6 +99,9 @@ pub(super) enum Tool {
     Move,
     Rect,
     Ellipse,
+    Triangle,
+    Star,
+    Line,
     Arrow,
     Pencil,
     Highlight,
@@ -115,6 +118,7 @@ impl Tool {
 
 #[derive(Clone, Debug)]
 pub(super) struct Mark {
+    pub style: Style,
     pub tool: Tool,
     pub color: u32,
     pub width: i32,
@@ -125,8 +129,34 @@ pub(super) struct Mark {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Style {
+    pub dash: u8,
+    pub arrow: u8,
+    pub opacity: u8,
+    pub brush: u8,
+    pub blur: bool,
+    pub font: usize,
+    pub size: i32,
+    pub flags: u8,
+}
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            dash: 0,
+            arrow: 0,
+            opacity: 100,
+            brush: 0,
+            blur: false,
+            font: 0,
+            size: 22,
+            flags: 0,
+        }
+    }
+}
 #[derive(Clone, Debug)]
 enum Drag {
+    Reposition(usize, Point, Point),
     Select(Point, Option<Area>),
     Adjust(Point, Area, Edges),
     Draw(Mark),
@@ -141,6 +171,12 @@ pub(super) struct Editor {
     pub color: usize,
     pub thickness: usize,
     pub marks: Vec<Mark>,
+    pub style: Style,
+    pub palette: bool,
+    pub pinned: bool,
+    pub next: u16,
+    pub editing: Option<usize>,
+    pub focus: Option<usize>,
     redo: Vec<Mark>,
     drag: Option<Drag>,
     pub cursor: Point,
@@ -156,6 +192,12 @@ impl Editor {
             color: 0,
             thickness: 1,
             marks: vec![],
+            style: Style::default(),
+            palette: false,
+            pinned: false,
+            next: 1,
+            editing: None,
+            focus: None,
             redo: vec![],
             drag: None,
             cursor,
@@ -180,6 +222,8 @@ impl Editor {
         if self.tool == Tool::Highlight && tool != self.tool && self.color == 2 {
             self.color = 0;
         }
+        self.palette = false;
+        self.focus = None;
         self.tool = tool;
     }
     // Keep coordinates local to the pinned crop, including redo and freehand samples.
@@ -232,6 +276,7 @@ impl Editor {
     }
     fn mark(&self, point: Point, scale: f32) -> Mark {
         Mark {
+            style: self.style,
             tool: self.tool,
             color: COLORS[self.color],
             scale,
@@ -251,7 +296,32 @@ impl Editor {
             let mut mark = self.mark(point, scale);
             mark.tool = Tool::Text;
             mark.text = text.trim().to_owned();
-            self.commit(mark);
+            if let Some(i) = self.editing.take().filter(|&i| i < self.marks.len()) {
+                self.marks[i] = mark;
+                self.redo.clear();
+                self.focus = Some(i);
+            } else {
+                self.commit(mark);
+                self.focus = Some(self.marks.len() - 1);
+            }
+        }
+    }
+    pub fn edit_target(&mut self, point: Point) -> Option<Point> {
+        if let Some(Drag::Reposition(i, down, _)) = self.drag.as_ref()
+            && *down == point
+            && self.marks[*i].tool == Tool::Text
+        {
+            self.editing = Some(*i);
+            return Some(self.marks[*i].start);
+        }
+        None
+    }
+    pub fn restyle(&mut self) {
+        if let Some(mark) = self.focus.and_then(|i| self.marks.get_mut(i))
+            && matches!(mark.tool, Tool::Text | Tool::Step)
+        {
+            mark.style = self.style;
+            mark.color = COLORS[self.color];
         }
     }
     /// Returns the anchor for a real IME-capable text field when needed.
@@ -263,6 +333,41 @@ impl Editor {
                 return Ok(None);
             }
             if area.contains(point) {
+                self.focus = None;
+                if matches!(self.tool, Tool::Text | Tool::Step | Tool::Move)
+                    && let Some((i, m)) = self.marks.iter().enumerate().rev().find(|(_, m)| {
+                        let (dx, dy) = (point.0 - m.start.0, point.1 - m.start.1);
+                        let size = (m.style.size as f32 * m.scale) as i32;
+                        (self.tool == Tool::Move || self.tool == m.tool)
+                            && match m.tool {
+                                Tool::Step => {
+                                    dx.abs().max(dy.abs()) <= m.width + (12. * m.scale) as i32
+                                }
+                                Tool::Text => {
+                                    dx >= 0
+                                        && dy >= 0
+                                        && dy < size * 3 / 2
+                                        && dx
+                                            < (m.text
+                                                .chars()
+                                                .map(|c| if c.is_ascii() { 0.62 } else { 1. })
+                                                .sum::<f32>()
+                                                * size as f32)
+                                                as i32
+                                }
+                                _ => false,
+                            }
+                    })
+                {
+                    self.drag = Some(Drag::Reposition(i, point, m.start));
+                    self.style = m.style;
+                    self.color = COLORS
+                        .iter()
+                        .position(|v| *v == m.color)
+                        .unwrap_or_default();
+                    self.focus = Some(i);
+                    return Ok(None);
+                }
                 if self.tool == Tool::Move {
                     self.drag = Some(Drag::Adjust(point, area, (0, 0)));
                     return Ok(None);
@@ -273,9 +378,8 @@ impl Editor {
                 let mut mark = self.mark(point, scale);
                 match self.tool {
                     Tool::Step => {
-                        mark.text = (self.marks.iter().filter(|m| m.tool == Tool::Step).count()
-                            + 1)
-                        .to_string();
+                        mark.text = self.next.to_string();
+                        self.next = self.next.saturating_add(1).min(999);
                         self.commit(mark);
                     }
                     Tool::Text => return Ok(Some(point)),
@@ -303,6 +407,15 @@ impl Editor {
             point.1.clamp(self.source.y, self.source.bottom()),
         );
         match drag {
+            Drag::Reposition(i, down, origin) => {
+                let a = self.selected.unwrap_or(self.source);
+                let m = &mut self.marks[*i];
+                m.start = (
+                    (origin.0 + end.0 - down.0).clamp(a.x, a.right() - 1),
+                    (origin.1 + end.1 - down.1).clamp(a.y, a.bottom() - 1),
+                );
+                m.end = m.start;
+            }
             Drag::Select(start, _) => {
                 let area = Area::from_points(*start, end);
                 self.selected = area.valid().then_some(area);
@@ -345,7 +458,7 @@ impl Editor {
                 let area = Area::from_points(mark.start, mark.end);
                 if area.valid()
                     || mark.tool == Tool::Pencil
-                    || (mark.tool == Tool::Arrow && mark.start != mark.end)
+                    || (matches!(mark.tool, Tool::Arrow | Tool::Line) && mark.start != mark.end)
                 {
                     self.commit(mark);
                 }
@@ -355,6 +468,10 @@ impl Editor {
     }
     pub fn cancel_drag(&mut self) {
         match self.drag.take() {
+            Some(Drag::Reposition(i, _, old)) => {
+                self.marks[i].start = old;
+                self.marks[i].end = old;
+            }
             Some(Drag::Select(_, previous)) => self.selected = previous,
             Some(Drag::Adjust(_, previous, _)) => self.selected = Some(previous),
             _ => {}
@@ -365,6 +482,21 @@ impl Editor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Pick(Tool),
+    Palette,
+    Dash(u8),
+    ArrowKind(u8),
+    Brush(u8),
+    Opacity,
+    Font,
+    Size(i32),
+    Flag(u8),
+    Number(i16),
+    Blur,
+    ClosePin,
+    Long,
+    Gif,
+    Ocr,
+    Translate,
     Swatch(usize),
     Thickness(usize),
     Undo,
@@ -395,7 +527,13 @@ impl Action {
 impl Action {
     pub fn active(self, editor: &Editor) -> bool {
         match self {
-            Self::Pick(tool) => tool == editor.tool,
+            Self::Pick(tool) => tool == editor.tool && !(tool == Tool::Mosaic && editor.style.blur),
+            Self::Palette => editor.palette,
+            Self::Dash(i) => editor.style.dash == i,
+            Self::Brush(i) => editor.tool == Tool::Pencil && editor.style.brush == i,
+            Self::ArrowKind(i) => editor.style.arrow == i,
+            Self::Flag(bit) => editor.style.flags & bit != 0,
+            Self::Blur => editor.style.blur && editor.tool == Tool::Mosaic,
             Self::Swatch(index) => index == editor.color,
             Self::Thickness(index) => index == editor.thickness,
             _ => false,
@@ -405,6 +543,34 @@ impl Action {
     pub fn label(self) -> (&'static str, &'static str) {
         use Action::*;
         match self {
+            Pick(Tool::Triangle) => ("△", "三角形"),
+            Pick(Tool::Star) => ("☆", "星形"),
+            Pick(Tool::Line) => ("╱", "直线"),
+            Palette => ("●", "颜色"),
+            Dash(0) => ("━", "实线"),
+            Dash(1) => ("┄", "虚线"),
+            Dash(_) => ("…", "点线"),
+            ArrowKind(0) => ("→", "单向箭头"),
+            ArrowKind(1) => ("↔", "双向箭头"),
+            ArrowKind(_) => ("➜", "实心箭头"),
+            Brush(0) => ("笔", "圆笔"),
+            Brush(_) => ("粗", "宽头笔"),
+            Opacity => ("%", "透明度"),
+            Font => ("字", "切换字体"),
+            Size(-1) => ("A−", "减小字号"),
+            Size(_) => ("A+", "增大字号"),
+            Flag(1) => ("B", "粗体"),
+            Flag(2) => ("I", "斜体"),
+            Flag(_) => ("U", "下划线"),
+            Number(-1) => ("−", "起始序号减一"),
+            Number(0) => ("#", "下一序号"),
+            Number(_) => ("+", "起始序号加一"),
+            Blur => ("柔", "柔化马赛克"),
+            ClosePin => ("\u{e711}", "关闭贴图"),
+            Long => ("\u{e74b}", "滚动长截图"),
+            Gif => ("GIF", "录制 GIF"),
+            Ocr => ("OCR", "识别文字"),
+            Translate => ("译", "识别并翻译"),
             Pick(Tool::Move) => ("\u{e7c2}", "调整选区"),
             Pick(Tool::Rect) => ("\u{e739}", "矩形"),
             Pick(Tool::Ellipse) => ("\u{ea3a}", "椭圆"),
@@ -439,6 +605,7 @@ pub(super) struct Bar {
     pub rect: Area,
     pub primary: Area,
     pub detail: Option<Area>,
+    pub colors: Option<Area>,
     pub cells: Vec<(Action, Area)>,
 }
 impl Bar {
@@ -477,26 +644,68 @@ impl Bar {
             items.extend(
                 [
                     Tool::Move,
-                    Tool::Rect,
-                    Tool::Ellipse,
+                    match editor.tool {
+                        Tool::Triangle | Tool::Star | Tool::Line | Tool::Ellipse => editor.tool,
+                        _ => Tool::Rect,
+                    },
                     Tool::Arrow,
                     Tool::Pencil,
-                    Tool::Highlight,
                     Tool::Text,
                     Tool::Step,
                     Tool::Mosaic,
-                    Tool::Block,
                 ]
                 .map(Pick),
             );
-            items.extend([Undo, Redo, Reset, Pin, Save, Cancel, Copy]);
-            if editor.tool.has_color() {
-                options.extend((0..COLORS.len()).map(Swatch));
+            items.extend([Undo, Redo, Reset, Pin, Save]);
+            if !editor.pinned {
+                items.extend([Long, Gif, Record]);
             }
-            if !matches!(editor.tool, Tool::Move | Tool::Block) {
+            items.extend([
+                Ocr,
+                Translate,
+                if editor.pinned { ClosePin } else { Cancel },
+                Copy,
+            ]);
+            match editor.tool {
+                Tool::Rect | Tool::Ellipse | Tool::Triangle | Tool::Star | Tool::Line => {
+                    options.extend(
+                        [
+                            Tool::Rect,
+                            Tool::Ellipse,
+                            Tool::Triangle,
+                            Tool::Star,
+                            Tool::Line,
+                        ]
+                        .map(Pick),
+                    );
+                    options.extend((0..3).map(Dash));
+                }
+                Tool::Arrow => {
+                    options.extend((0..3).map(ArrowKind));
+                    options.extend((0..3).map(Dash));
+                }
+                Tool::Highlight | Tool::Pencil => {
+                    options.extend([Brush(0), Brush(1), Pick(Tool::Highlight), Opacity])
+                }
+                Tool::Text => options.extend([Font, Size(-1), Size(1), Flag(1), Flag(2), Flag(4)]),
+                Tool::Step => options.extend([Number(-1), Number(0), Number(1)]),
+                Tool::Mosaic | Tool::Block => {
+                    options.extend([Pick(Tool::Mosaic), Blur, Pick(Tool::Block)])
+                }
+                Tool::Move => {}
+            }
+            if !matches!(editor.tool, Tool::Move | Tool::Block | Tool::Text) {
                 options.extend((0..WIDTHS.len()).map(Thickness));
             }
+            if editor.tool.has_color() {
+                options.push(Palette);
+            }
         }
+        let colors = if editor.palette && editor.tool.has_color() {
+            (0..COLORS.len()).map(Swatch).collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
         let px = |v: i32| (v as f32 * scale).round() as i32;
         let pad = px(5).max(1);
         let gap = px(12);
@@ -504,7 +713,15 @@ impl Bar {
         let cell = px(cell).clamp(1, available);
         let columns = (available / cell).clamp(1, items.len() as i32);
         let rows = (items.len() as i32 + columns - 1) / columns;
-        let option_cell = px(28).min(cell);
+        let option_cell = px(
+            if matches!(editor.tool, Tool::Pencil | Tool::Highlight | Tool::Text) {
+                36
+            } else {
+                28
+            },
+        )
+        .min(available)
+        .max(1);
         let option_cols = (available / option_cell)
             .max(1)
             .min((options.len() as i32).max(1));
@@ -520,7 +737,13 @@ impl Bar {
         } else {
             option_rows * option_cell + pad * 2 + px(6)
         };
-        let height = main_h + sub_h;
+        let color_h = if colors.is_empty() {
+            0
+        } else {
+            option_cell + pad * 2 + px(6)
+        };
+        let width = width.max(colors.len() as i32 * option_cell + pad * 2);
+        let height = main_h + sub_h + color_h;
         let (x, y) = if let Some(area) = editor.selected {
             let y = if area.bottom() + gap + height <= monitor.bottom() {
                 area.bottom() + gap
@@ -544,6 +767,12 @@ impl Bar {
         for (actions, count, size, top) in [
             (items, columns, cell, pad),
             (options, option_cols, option_cell, main_h + px(6) + pad),
+            (
+                colors,
+                COLORS.len() as i32,
+                option_cell,
+                main_h + sub_h + px(6) + pad,
+            ),
         ] {
             let left = rect.x + (width - count * size) / 2;
             for (i, action) in actions.into_iter().enumerate() {
@@ -571,7 +800,14 @@ impl Bar {
             width: w,
             height: sub_h - px(6),
         });
+        let cw = COLORS.len() as i32 * option_cell + pad * 2;
         Some(Self {
+            colors: (color_h > 0).then_some(Area {
+                x: rect.center().0 - cw / 2,
+                y: rect.y + main_h + sub_h + px(6),
+                width: cw,
+                height: color_h - px(6),
+            }),
             rect,
             primary,
             detail,

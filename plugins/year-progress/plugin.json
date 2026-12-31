@@ -1,0 +1,9 @@
+{
+  "id": "year-progress",
+  "name": "年度进度",
+  "description": "查看今年的进度和剩余天数",
+  "author": "BupoBar",
+  "metric": "year",
+  "version": "2.0.0",
+  "type": "indicator"
+}

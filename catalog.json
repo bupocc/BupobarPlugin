@@ -1,50 +1,71 @@
 {
-  "schema": 1,
+  "schema": 2,
   "plugins": [
     {
-      "id": "year-progress",
-      "version": "1.0.0",
-      "name": "年度进度",
+      "id": "screenshot",
+      "name": "区域截图",
+      "description": "区域截图、标注、暂存、贴图和拖放",
       "author": "BupoBar",
+      "metric": "screenshot",
+      "version": "2.0.0",
+      "type": "screenshot",
+      "sha256": "1570db9c43c1bc7769a92ef86fef5a7278d8663eb536a3d87efe1586a8e17eb0",
+      "size": 374272
+    },
+    {
+      "id": "year-progress",
+      "name": "年度进度",
       "description": "查看今年的进度和剩余天数",
+      "author": "BupoBar",
       "metric": "year",
-      "format": "今年 {value}"
+      "version": "2.0.0",
+      "type": "indicator",
+      "sha256": "48907ae3cd007271a63e8844da5b76aafaa1608dbc2c534a26f6c456f6ba17f3",
+      "size": 131072
     },
     {
       "id": "disk-space",
-      "version": "1.0.0",
       "name": "磁盘空间",
-      "author": "BupoBar",
       "description": "显示 C 盘当前可用空间",
+      "author": "BupoBar",
       "metric": "disk",
-      "format": "C 盘可用 {value}"
+      "version": "2.0.0",
+      "type": "indicator",
+      "sha256": "d0a537e6b98490ef6985d0294a843a45721f9f914e610196cab27304cf793b3f",
+      "size": 158720
     },
     {
       "id": "memory",
-      "version": "1.0.0",
       "name": "内存占用",
-      "author": "BupoBar",
       "description": "查看物理内存使用率",
+      "author": "BupoBar",
       "metric": "memory",
-      "format": "内存占用 {value}"
+      "version": "2.0.0",
+      "type": "indicator",
+      "sha256": "e11942140e0efc6024c78dfc3a5cf7cd130d821adc3f1027c00bdc486f33fa5e",
+      "size": 136704
     },
     {
       "id": "uptime",
-      "version": "1.0.0",
       "name": "开机时长",
-      "author": "BupoBar",
       "description": "自上次系统启动以来的时长",
+      "author": "BupoBar",
       "metric": "uptime",
-      "format": "已运行 {value}"
+      "version": "2.0.0",
+      "type": "indicator",
+      "sha256": "993b7b73b6067ea2be945cc7a78e2da726ea13220e85b8dfd2acfa412d19b23c",
+      "size": 130560
     },
     {
       "id": "utc-clock",
-      "version": "1.0.0",
       "name": "世界时钟",
-      "author": "BupoBar",
       "description": "对照本地时间查看 UTC 时间",
+      "author": "BupoBar",
       "metric": "utc",
-      "format": "UTC {value}"
+      "version": "2.0.0",
+      "type": "indicator",
+      "sha256": "221623fcbd85a9769115fd0ccea2fd46d6c08265c52dae2541c9a94158478b31",
+      "size": 130560
     }
   ]
 }

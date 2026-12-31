@@ -1,25 +1,31 @@
-# BupobarPlugin
+# BupoBar 官方插件
 
-BupoBar 中岛插件的官方安装和更新源。客户端从本仓库 main 分支读取 [catalog.json](catalog.json)，索引内包含每个插件完整的显示定义。下载和安装均不需要运行第三方脚本。
+适用于支持目录格式 2 的 BupoBar Windows x64 客户端。在「设置 → 插件」安装并启用。截图和中岛指标可以同时使用。旧版客户端只支持声明式目录，需要先更新主程序。
 
-## 使用
+| 插件源码 | 功能 | Windows x64 |
+| --- | --- | --- |
+| [区域截图](plugins/screenshot/main.rs) | 区域截图、标注、暂存、贴图和拖放 | [2.0.0](plugins/screenshot/2.0.0/screenshot.exe) |
+| [年度进度](plugins/year-progress/main.rs) | 查看今年的进度和剩余天数 | [2.0.0](plugins/year-progress/2.0.0/year-progress.exe) |
+| [磁盘空间](plugins/disk-space/main.rs) | 显示 C 盘当前可用空间 | [2.0.0](plugins/disk-space/2.0.0/disk-space.exe) |
+| [内存占用](plugins/memory/main.rs) | 查看物理内存使用率 | [2.0.0](plugins/memory/2.0.0/memory.exe) |
+| [开机时长](plugins/uptime/main.rs) | 自上次系统启动以来的时长 | [2.0.0](plugins/uptime/2.0.0/uptime.exe) |
+| [世界时钟](plugins/utc-clock/main.rs) | 对照本地时间查看 UTC 时间 | [2.0.0](plugins/utc-clock/2.0.0/utc-clock.exe) |
 
-在支持插件目录的 BupoBar 版本中打开「设置 → 插件」，点击「检查更新」刷新。选择安装后启用，插件会在中岛空闲时显示。每次显示一个插件，音乐播放时优先显示媒体。切换、停用、更新或卸载均在同一页完成。已安装插件离线可用。
+## 程序和权限
 
-## 发布
+- [截图](plugins/screenshot/)按需运行，负责屏幕选区、编辑、贴图、暂存和拖放。关闭插件会清空本次会话的图像。
+- 指标进程读取 Windows 系统信息，向标准输出写入一行 UTF-8 文本后退出。客户端在中岛空闲时采样，最多显示 64 个字符，超时 3 秒。
+- 客户端从本仓库 main 分支读取 [catalog.json](catalog.json)，按固定路径 `plugins/<id>/<version>/<id>.exe` 下载选定版本，校验大小和 SHA-256 后安装。已安装的程序可离线使用。
+- 这些 EXE 以当前用户权限运行，未做沙箱隔离。校验值与程序同源，只能检查文件是否与目录一致。请确认信任本仓库后再启用。
 
-1. 在 catalog.json 的 plugins 数组中添加或修改条目，保留 schema 为 1，最多 64 个。文件使用 UTF-8，总大小不超过 128 KiB。
-2. id 使用 1 至 48 个小写英文字母、数字或短横线，保持唯一和稳定。version 为三段非负整数，发布内容变更时提高版本号，例如 1.0.0 → 1.0.1。客户端逐段比较版本，不会自动降级。
-3. name、author、description 分别最多 16、24、48 个字符。format 最多 32 个字符，须包含恰好一个 `{value}`。这些文本均不允许控制字符。
-4. metric 指定由宿主采集的本机只读数据。可用值见下表。新增数据源需要先更新宿主。插件不接受 URL、脚本、DLL 或自定义文件路径。
-5. 检查 JSON 和版本，提交到 main。刷新客户端，验证安装、启用、停用和更新。移除条目会停止分发，用户仍可管理已安装的副本。
+## 开发和发布
 
-| metric | 内容 |
-| --- | --- |
-| year | 本地公历年度进度和剩余天数 |
-| disk | C 盘可用空间 |
-| memory | 物理内存使用率 |
-| uptime | 系统运行时间 |
-| utc | UTC 小时和分钟 |
+使用 Windows x64、Rust MSVC、Windows SDK 和 PowerShell 7。在仓库根目录运行以下命令。
 
-本仓库只用于在线插件。应用本体、随主程序编译的截图工具和本地主题文件由 BupoBar 主项目维护。
+```powershell
+cargo test --release --locked
+cargo clippy --release --locked --all-targets -- -D warnings
+cargo build --release --locked
+```
+
+修改插件源码后，递增对应 `plugin.json` 的三段式版本，再运行 `./package.ps1`。脚本拒绝覆盖已发布的不同文件。请保留旧版本，检查目录、源代码和安装包后一起提交。仅修改单个插件时请使用相同构建环境，避免无关程序的二进制变化。

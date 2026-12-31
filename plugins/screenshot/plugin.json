@@ -1,0 +1,9 @@
+{
+  "id": "screenshot",
+  "name": "区域截图",
+  "description": "区域截图、标注、暂存、贴图和拖放",
+  "author": "BupoBar",
+  "metric": "screenshot",
+  "version": "2.0.0",
+  "type": "screenshot"
+}

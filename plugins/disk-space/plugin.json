@@ -1,0 +1,9 @@
+{
+  "id": "disk-space",
+  "name": "磁盘空间",
+  "description": "显示 C 盘当前可用空间",
+  "author": "BupoBar",
+  "metric": "disk",
+  "version": "2.0.0",
+  "type": "indicator"
+}

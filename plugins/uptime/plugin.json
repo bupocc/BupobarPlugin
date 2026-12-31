@@ -1,0 +1,9 @@
+{
+  "id": "uptime",
+  "name": "开机时长",
+  "description": "自上次系统启动以来的时长",
+  "author": "BupoBar",
+  "metric": "uptime",
+  "version": "2.0.0",
+  "type": "indicator"
+}

@@ -1,0 +1,537 @@
+//! Coordinates are physical pixels relative to the frozen virtual desktop.
+//! A crop just changes the viewport. Marks stay attached to the original pixels.
+use super::{Area, Selection};
+
+pub(super) type Point = (i32, i32);
+pub(super) const COLORS: [u32; 8] = [
+    0xf23b45, 0xff8a1f, 0xffd21e, 0x18b97c, 0x1588ff, 0x995beb, 0xffffff, 0x101216,
+];
+pub(super) const WIDTHS: [i32; 4] = [2, 4, 7, 11];
+const MAX_MARKS: usize = 256;
+const MAX_STROKE_POINTS: usize = 8192;
+
+impl Area {
+    pub fn right(self) -> i32 {
+        self.x + self.width
+    }
+    pub fn bottom(self) -> i32 {
+        self.y + self.height
+    }
+    pub fn contains(self, (x, y): Point) -> bool {
+        (self.x..self.right()).contains(&x) && (self.y..self.bottom()).contains(&y)
+    }
+    pub fn intersect(self, other: Self) -> Option<Self> {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let width = self.right().min(other.right()) - x;
+        let height = self.bottom().min(other.bottom()) - y;
+        (width > 0 && height > 0).then_some(Self {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+    pub fn offset(self, dx: i32, dy: i32) -> Self {
+        Self {
+            x: self.x + dx,
+            y: self.y + dy,
+            ..self
+        }
+    }
+    pub fn fit(self, bounds: Self) -> Self {
+        let width = self.width.min(bounds.width);
+        let height = self.height.min(bounds.height);
+        Self {
+            x: self.x.clamp(bounds.x, bounds.right() - width),
+            y: self.y.clamp(bounds.y, bounds.bottom() - height),
+            width,
+            height,
+        }
+    }
+    pub fn center(self) -> Point {
+        (self.x + self.width / 2, self.y + self.height / 2)
+    }
+    pub fn handles(self) -> [(Point, Edges); 8] {
+        let (l, t, r, b) = (self.x, self.y, self.right(), self.bottom());
+        let (x, y) = self.center();
+        [
+            ((l, t), (-1, -1)),
+            ((r, t), (1, -1)),
+            ((l, b), (-1, 1)),
+            ((r, b), (1, 1)),
+            ((x, t), (0, -1)),
+            ((x, b), (0, 1)),
+            ((l, y), (-1, 0)),
+            ((r, y), (1, 0)),
+        ]
+    }
+    pub fn hit_handle(self, p: Point, radius: i32) -> Option<Edges> {
+        self.handles()
+            .into_iter()
+            .filter(|((x, y), _)| (p.0 - x).abs() <= radius && (p.1 - y).abs() <= radius)
+            .min_by_key(|((x, y), _)| (p.0 - x).abs() + (p.1 - y).abs())
+            .map(|(_, edges)| edges)
+    }
+    fn resize(self, edges: Edges, delta: Point, bounds: Self) -> Self {
+        let (mut l, mut t, mut r, mut b) = (self.x, self.y, self.right(), self.bottom());
+        if edges.0 < 0 {
+            l = (l + delta.0).clamp(bounds.x, r - 1);
+        }
+        if edges.0 > 0 {
+            r = (r + delta.0).clamp(l + 1, bounds.right());
+        }
+        if edges.1 < 0 {
+            t = (t + delta.1).clamp(bounds.y, b - 1);
+        }
+        if edges.1 > 0 {
+            b = (b + delta.1).clamp(t + 1, bounds.bottom());
+        }
+        Self::from_points((l, t), (r, b))
+    }
+}
+
+pub(super) type Edges = (i32, i32);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Tool {
+    #[default]
+    Move,
+    Rect,
+    Ellipse,
+    Arrow,
+    Pencil,
+    Highlight,
+    Text,
+    Step,
+    Mosaic,
+    Block,
+}
+impl Tool {
+    pub fn has_color(self) -> bool {
+        !matches!(self, Self::Move | Self::Mosaic | Self::Block)
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Mark {
+    pub tool: Tool,
+    pub color: u32,
+    pub width: i32,
+    pub scale: f32,
+    pub start: Point,
+    pub end: Point,
+    pub points: Vec<Point>,
+    pub text: String,
+}
+
+#[derive(Debug)]
+enum Drag {
+    Select(Point, Option<Area>),
+    Adjust(Point, Area, Edges),
+    Draw(Mark),
+}
+
+#[derive(Debug)]
+pub(super) struct Editor {
+    pub bounds: Area,
+    pub source: Area,
+    pub selected: Option<Area>,
+    pub tool: Tool,
+    pub color: usize,
+    pub thickness: usize,
+    pub marks: Vec<Mark>,
+    redo: Vec<Mark>,
+    drag: Option<Drag>,
+    pub cursor: Point,
+}
+
+impl Editor {
+    pub fn new(bounds: Area, cursor: Point) -> Self {
+        Self {
+            bounds,
+            source: bounds,
+            selected: None,
+            tool: Tool::Move,
+            color: 0,
+            thickness: 1,
+            marks: vec![],
+            redo: vec![],
+            drag: None,
+            cursor,
+        }
+    }
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+    pub fn drawing(&self) -> Option<&Mark> {
+        match &self.drag {
+            Some(Drag::Draw(mark)) => Some(mark),
+            _ => None,
+        }
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+    pub fn switch_tool(&mut self, tool: Tool) {
+        if tool == Tool::Highlight && self.tool != tool {
+            self.color = 2;
+        }
+        if self.tool == Tool::Highlight && tool != self.tool && self.color == 2 {
+            self.color = 0;
+        }
+        self.tool = tool;
+    }
+    pub fn undo(&mut self) {
+        if let Some(mark) = self.marks.pop() {
+            self.redo.push(mark);
+        }
+    }
+    pub fn redo(&mut self) {
+        if let Some(mark) = self.redo.pop() {
+            self.marks.push(mark);
+        }
+    }
+    pub fn reset(&mut self) {
+        self.selected = None;
+        self.drag = None;
+        self.marks.clear();
+        self.redo.clear();
+        self.switch_tool(Tool::Move);
+    }
+    pub fn adjust(&mut self, delta: Point, resize: bool) {
+        if let Some(area) = self.selected {
+            self.selected = Some(if resize {
+                area.resize((1, 1), delta, self.source)
+            } else {
+                area.offset(delta.0, delta.1).fit(self.source)
+            });
+        }
+    }
+    fn mark(&self, point: Point, scale: f32) -> Mark {
+        Mark {
+            tool: self.tool,
+            color: COLORS[self.color],
+            scale,
+            width: ((WIDTHS[self.thickness] as f32 * scale).round() as i32).max(1),
+            start: point,
+            end: point,
+            points: vec![],
+            text: String::new(),
+        }
+    }
+    fn commit(&mut self, mark: Mark) {
+        self.redo.clear();
+        self.marks.push(mark);
+    }
+    pub fn add_text(&mut self, point: Point, text: &str, scale: f32) {
+        if !text.trim().is_empty() && self.marks.len() < MAX_MARKS {
+            let mut mark = self.mark(point, scale);
+            mark.tool = Tool::Text;
+            mark.text = text.trim().to_owned();
+            self.commit(mark);
+        }
+    }
+    /// Returns the anchor for a real IME-capable text field when needed.
+    pub fn begin(&mut self, point: Point, scale: f32) -> Result<Option<Point>, String> {
+        self.cursor = point;
+        if let Some(area) = self.selected {
+            if let Some(edges) = area.hit_handle(point, (5.0 * scale).round() as i32) {
+                self.drag = Some(Drag::Adjust(point, area, edges));
+                return Ok(None);
+            }
+            if area.contains(point) {
+                if self.tool == Tool::Move {
+                    self.drag = Some(Drag::Adjust(point, area, (0, 0)));
+                    return Ok(None);
+                }
+                if self.marks.len() >= MAX_MARKS {
+                    return Err("标注已达上限，请撤销部分标注后重试".into());
+                }
+                let mut mark = self.mark(point, scale);
+                match self.tool {
+                    Tool::Step => {
+                        mark.text = (self.marks.iter().filter(|m| m.tool == Tool::Step).count()
+                            + 1)
+                        .to_string();
+                        self.commit(mark);
+                    }
+                    Tool::Text => return Ok(Some(point)),
+                    _ => {
+                        if self.tool == Tool::Pencil {
+                            mark.points.push(point);
+                        }
+                        self.drag = Some(Drag::Draw(mark));
+                    }
+                }
+                return Ok(None);
+            }
+        }
+        if !self.source.contains(point) {
+            return Ok(None);
+        }
+        self.drag = Some(Drag::Select(point, self.selected.take()));
+        Ok(None)
+    }
+    pub fn motion(&mut self, point: Point) {
+        self.cursor = point;
+        let Some(drag) = &mut self.drag else { return };
+        let end = (
+            point.0.clamp(self.source.x, self.source.right()),
+            point.1.clamp(self.source.y, self.source.bottom()),
+        );
+        match drag {
+            Drag::Select(start, _) => {
+                let area = Area::from_points(*start, end);
+                self.selected = area.valid().then_some(area);
+            }
+            Drag::Adjust(start, area, edges) => {
+                let delta = (end.0 - start.0, end.1 - start.1);
+                self.selected = Some(if *edges == (0, 0) {
+                    area.offset(delta.0, delta.1).fit(self.source)
+                } else {
+                    area.resize(*edges, delta, self.source)
+                });
+            }
+            Drag::Draw(mark) => {
+                let area = self.selected.unwrap_or(self.source);
+                let point = (
+                    end.0.clamp(area.x, area.right()),
+                    end.1.clamp(area.y, area.bottom()),
+                );
+                if mark.tool == Tool::Pencil
+                    && mark.points.last() != Some(&point)
+                    && mark.points.len() < MAX_STROKE_POINTS
+                {
+                    mark.points.push(point);
+                }
+                mark.end = point;
+            }
+        }
+    }
+    pub fn end(&mut self, point: Point, window: Option<Area>) {
+        self.motion(point);
+        match self.drag.take() {
+            Some(Drag::Select(start, previous)) if self.selected.is_none() => {
+                self.selected = if point == start {
+                    window.or(previous)
+                } else {
+                    previous
+                };
+            }
+            Some(Drag::Draw(mark)) => {
+                let area = Area::from_points(mark.start, mark.end);
+                if area.valid()
+                    || mark.tool == Tool::Pencil
+                    || (mark.tool == Tool::Arrow && mark.start != mark.end)
+                {
+                    self.commit(mark);
+                }
+            }
+            _ => {}
+        }
+    }
+    pub fn cancel_drag(&mut self) {
+        match self.drag.take() {
+            Some(Drag::Select(_, previous)) => self.selected = previous,
+            Some(Drag::Adjust(_, previous, _)) => self.selected = Some(previous),
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Pick(Tool),
+    Swatch(usize),
+    Thickness(usize),
+    Undo,
+    Redo,
+    Reset,
+    Monitor,
+    All,
+    Last,
+    Stash,
+    Pin,
+    Save,
+    Copy,
+    Cancel,
+    Record,
+    Hex,
+    Rgb,
+    Both,
+}
+impl Action {
+    pub fn available(self, editor: &Editor) -> bool {
+        match self {
+            Self::Undo => !editor.marks.is_empty(),
+            Self::Redo => editor.can_redo(),
+            _ => true,
+        }
+    }
+}
+
+impl Action {
+    pub fn active(self, editor: &Editor) -> bool {
+        match self {
+            Self::Pick(tool) => tool == editor.tool,
+            Self::Swatch(index) => index == editor.color,
+            Self::Thickness(index) => index == editor.thickness,
+            _ => false,
+        }
+    }
+    // Tabler Icons 3.54, from the app's existing font collection.
+    pub fn label(self) -> (&'static str, &'static str) {
+        use Action::*;
+        match self {
+            Pick(Tool::Move) => ("\u{f22f}", "调整选区"),
+            Pick(Tool::Rect) => ("\u{eb2c}", "矩形"),
+            Pick(Tool::Ellipse) => ("\u{ea6b}", "椭圆"),
+            Pick(Tool::Arrow) => ("\u{ea24}", "箭头"),
+            Pick(Tool::Pencil) => ("\u{eb04}", "画笔"),
+            Pick(Tool::Highlight) => ("\u{ef3f}", "高亮"),
+            Pick(Tool::Text) => ("\u{ec63}", "文字"),
+            Pick(Tool::Step) => ("\u{ee35}", "序号"),
+            Pick(Tool::Mosaic) => ("\u{fca5}", "马赛克"),
+            Pick(Tool::Block) => ("\u{ecf0}", "实色遮挡"),
+            Undo => ("\u{eb77}", "撤销"),
+            Redo => ("\u{eb78}", "重做"),
+            Reset => ("\u{ea85}", "重新选区"),
+            Stash => ("\u{ea0b}", "暂存截图"),
+            Pin => ("\u{ec9c}", "贴到屏幕"),
+            Save => ("\u{eb62}", "保存 PNG"),
+            Copy => ("\u{ea7a}", "复制截图"),
+            Cancel => ("\u{eb55}", "取消"),
+            All => ("\u{eaea}", "全部屏幕"),
+            Monitor => ("\u{ea89}", "当前屏幕"),
+            Last => ("\u{ebea}", "上次选区"),
+            Record => ("\u{ed22}", "录制选区"),
+            Hex => ("HEX", "十六进制"),
+            Rgb => ("RGB", "RGB 色值"),
+            Both => ("全部", "两种格式"),
+            Swatch(_) => ("", "颜色"),
+            Thickness(_) => ("", "粗细"),
+        }
+    }
+}
+
+pub(super) struct Bar {
+    pub rect: Area,
+    pub cells: Vec<(Action, Area)>,
+}
+impl Bar {
+    pub fn hit(&self, p: Point) -> Option<Action> {
+        self.cells
+            .iter()
+            .find(|(_, r)| r.contains(p))
+            .map(|(a, _)| *a)
+    }
+    pub fn layout(
+        editor: &Editor,
+        mode: Selection,
+        monitor: Area,
+        scale: f32,
+        last: bool,
+    ) -> Option<Self> {
+        if editor.dragging() {
+            return None;
+        }
+        use Action::*;
+        let mut items = Vec::new();
+        let mut options = Vec::new();
+        let mut cell = 34;
+        if mode == Selection::Color {
+            items.extend([Hex, Rgb, Both, Cancel]);
+            cell = 50;
+        } else if editor.selected.is_none() {
+            items.extend([Monitor, All]);
+            if last {
+                items.push(Last);
+            }
+            items.push(Cancel);
+        } else if mode == Selection::Record {
+            items.extend([Reset, Cancel, Record]);
+        } else {
+            items.extend(
+                [
+                    Tool::Move,
+                    Tool::Rect,
+                    Tool::Ellipse,
+                    Tool::Arrow,
+                    Tool::Pencil,
+                    Tool::Highlight,
+                    Tool::Text,
+                    Tool::Step,
+                    Tool::Mosaic,
+                    Tool::Block,
+                ]
+                .map(Pick),
+            );
+            items.extend([Undo, Redo, Reset, Stash, Pin, Save, Cancel, Copy]);
+            if editor.tool.has_color() {
+                options.extend((0..COLORS.len()).map(Swatch));
+            }
+            if !matches!(editor.tool, Tool::Move | Tool::Block) {
+                options.extend((0..WIDTHS.len()).map(Thickness));
+            }
+        }
+        let px = |v: i32| (v as f32 * scale).round() as i32;
+        let pad = px(5).max(1);
+        let gap = px(12);
+        let available = (monitor.width - 2 * pad - gap).max(1);
+        let cell = px(cell).clamp(1, available);
+        let columns = (available / cell).clamp(1, items.len() as i32);
+        let rows = (items.len() as i32 + columns - 1) / columns;
+        let option_cell = px(28).min(cell);
+        let option_cols = (available / option_cell)
+            .max(1)
+            .min((options.len() as i32).max(1));
+        let option_rows = (options.len() as i32 + option_cols - 1) / option_cols;
+        let width = (columns * cell).max(if options.is_empty() {
+            0
+        } else {
+            option_cols * option_cell
+        }) + pad * 2;
+        let height = rows * cell + option_rows * option_cell + pad * 2;
+        let (x, y) = if let Some(area) = editor.selected {
+            let y = if area.bottom() + gap + height <= monitor.bottom() {
+                area.bottom() + gap
+            } else if area.y - gap - height >= monitor.y {
+                area.y - gap - height
+            } else {
+                monitor.bottom() - height - gap
+            };
+            (area.center().0 - width / 2, y)
+        } else {
+            (monitor.center().0 - width / 2, monitor.y + px(18))
+        };
+        let rect = Area {
+            x,
+            y,
+            width,
+            height,
+        }
+        .fit(monitor);
+        let mut cells = vec![];
+        for (actions, count, size, top) in [
+            (items, columns, cell, pad),
+            (options, option_cols, option_cell, pad + rows * cell),
+        ] {
+            let left = rect.x + (width - count * size) / 2;
+            for (i, action) in actions.into_iter().enumerate() {
+                let x = left + i as i32 % count * size;
+                let y = rect.y + top + i as i32 / count * size;
+                cells.push((
+                    action,
+                    Area {
+                        x,
+                        y,
+                        width: size,
+                        height: size,
+                    },
+                ));
+            }
+        }
+        Some(Self { rect, cells })
+    }
+}
